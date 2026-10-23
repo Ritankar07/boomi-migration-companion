@@ -55,8 +55,8 @@ class ValidationResult:
 
     @property
     def status(self) -> str:
-        has_errors = bool(self.coverage_errors or self.missing_components or self.broken_references or any(p.errors for p in self.process_checks))
-        has_warnings = bool(self.duplicate_components or self.placeholder_warnings or any(p.warnings for p in self.process_checks))
+        has_errors = bool(self.missing_components or self.broken_references or any(p.errors for p in self.process_checks))
+        has_warnings = bool(self.coverage_errors or self.duplicate_components or self.placeholder_warnings or any(p.warnings for p in self.process_checks))
         if has_errors:
             return "FAILED"
         if has_warnings:
@@ -149,8 +149,8 @@ def validate_flow(flow_name: str, expected_component_names: list[str] | None = N
         placeholder_warnings=placeholder_registry.warning_lines(flow_name),
     )
     # Source coverage: nothing present in the source flow may be missed by the redesign.
-    ok, cov_errors, _cov_warn, st = coverage_verifier.check(flow_name, stage="built")
-    result.coverage_errors = cov_errors
+    ok, _cov_err, cov_warn, st = coverage_verifier.check(flow_name, stage="built")
+    result.coverage_errors = list(_cov_err) + list(cov_warn)  # report-only after APPROVE PLAN; never blocks
     result.coverage_summary = f"{st['covered']}/{st['expected']} source items accounted for"
     common.log_activity(
         "migration_validation",
@@ -188,7 +188,7 @@ def render_report(result: ValidationResult) -> str:
         "",
         "Source Coverage:",
         f"  {result.coverage_summary or 'not run'}",
-        f"  Gaps:        {len(result.coverage_errors)}",
+        f"  Notes:       {len(result.coverage_errors)} (report-only)",
         "",
         "Processes:",
         f"  Valid:       {process_valid}",
@@ -197,7 +197,7 @@ def render_report(result: ValidationResult) -> str:
         "",
     ]
 
-    all_warnings = list(result.placeholder_warnings)
+    all_warnings = list(result.placeholder_warnings) + list(result.coverage_errors)
     for p in result.process_checks:
         all_warnings.extend(f"{p.name}: {w}" for w in p.warnings)
 
@@ -209,8 +209,6 @@ def render_report(result: ValidationResult) -> str:
     all_errors = []
     if result.missing_components:
         all_errors.append(f"Missing components: {result.missing_components}")
-    for ce in result.coverage_errors:
-        all_errors.append(f"Coverage: {ce}")
     if result.broken_references:
         all_errors.append(f"Broken references: {result.broken_references}")
     if result.duplicate_components:

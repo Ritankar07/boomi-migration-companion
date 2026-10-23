@@ -21,6 +21,22 @@ Take the session's `source_type` (set by `/source-connect`; also the first line 
 anything else. It holds that platform's artifact model, construct→Boomi tables, scoring,
 redesign guidance and placeholder rules. Never apply another platform's guide.
 
+## Rules (read first)
+- **The approved plan is final.** `/migrate` never sends the architect back to
+  `/migration-plan`, never re-asks plan questions, and never stops on a coverage gap.
+  Source-coverage issues are reported as warnings only.
+- **Unknown values** → `<PLACEHOLDER_*>` via `placeholder_registry.record(...)`.
+- **Unknown functionality** (external/unresolved service, untranslatable Java/script, unknown
+  subprocess, unreachable flow) → generate a **dummy process** (or stub connector) named
+  after the source function: Start → clear "NOT IMPLEMENTED — replace" note/Message shape →
+  Stop, with error handling, registered via
+  `placeholder_registry.record(flow, <name>, "logic", "PROCESS_LOGIC"|"EXTERNAL_SERVICE"|"CONNECTOR", reason)`.
+  Callers reference it with `{{component:<name>}}` like any other subprocess.
+- **Every process has basic error handling** — `MAIN_*`, `Common_*` and dummy/placeholder
+  processes alike (Try/Catch + exception handling per `copilot-instructions.md`).
+- **Mappings:** one Map per input message; external calls for field transformations are made
+  inside the map, as laid out in the plan.
+
 ## Steps
 
 1. Confirm the blueprint was approved (`APPROVE PLAN` in session, or an approval marker in
@@ -40,8 +56,7 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
 
    Each integration's process is named `MAIN_<IntegrationName>` and contains all of its logic
    and mappings; only `Common_*` subprocesses are separate. Use the names in
-   `MigrationPlan/coverage.json` (`components`). Before generating, run
-   `coverage_verifier.py check --flow-name <name>`; it must PASS.
+   `MigrationPlan/coverage.json` (`components`). Do not re-run the plan gate here.
 
 3. **Generate each component's XML locally**, in the same dependency order the resolver
    will later push them in (leaves — connections, profiles, maps — before the processes
@@ -105,8 +120,8 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
    ```
    python scripts/migration_validator.py --flow-name <name>
    ```
-   The report also has a "Source Coverage" section re-checking `coverage.json` against the
-   generated components; any gap fails the migration. It checks component completeness, reference resolution, and process-level structure
+   The report also has a "Source Coverage" section (report-only: notes, never a failure, never
+   a trigger to re-plan). It checks component completeness, reference resolution, and process-level structure
    (error handling marker present, audit branch marker present for listener/API processes),
    and folds in every placeholder recorded in step 3.
 
@@ -124,11 +139,10 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
 
 ## When this command asks the architect something
 
-Only when it genuinely cannot proceed without the answer — e.g. a component type requires a
-non-defaultable configuration field with no source value and no sensible placeholder kind
-exists yet in `placeholder_registry.PLACEHOLDER_KINDS` (in which case, propose adding a new
-kind rather than inventing an ad hoc string). It does **not** ask once per missing value —
-that's what the placeholder strategy is for.
+Essentially never. Missing values are placeholders and unknown functions are dummy
+processes. The only exception is a technical blocker no placeholder can cover (e.g. Boomi
+credentials in `.env` are absent), in which case report it and stop — do not ask plan-level
+questions or route back to `/migration-plan`.
 
 ## Notes
 - Any IR step classified RED and not explicitly downgraded in `/feasibility-detail` is

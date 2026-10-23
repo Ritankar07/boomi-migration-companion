@@ -38,6 +38,20 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
      `<PLACEHOLDER_*>` value (tracked via `placeholder_registry.py`) — never block, never
      guess.
 
+3a. **Resolve every gap now.** Read `MigrationPlan/gap-report.md`. Each gap is settled in the
+   plan: a `<PLACEHOLDER_*>` value, a placeholder connection, or a **dummy process** for
+   unknown functionality (disposition `placeholder`, with the reason). The plan is final once
+   approved — `/migrate` must never have to come back with questions or send the architect
+   back here. Ask the architect now (one batch, via AskUserQuestion) only for gaps that change
+   the design; default everything else.
+
+3b. **One mapping per input message.** Where the source applies several transformations,
+   some via external calls (lookups, services, functions), plan a **single Boomi Map** per
+   input message, with the external calls made inside the map (map functions/connector
+   lookups per field) instead of a chain of separate steps/maps. Check feasibility; if a
+   single map isn't possible (e.g. a call changes the document structure), keep separate
+   maps and state why in the blueprint.
+
 3. **Main process + coverage matrix.** Design each integration as ONE process named
    `MAIN_<IntegrationName>` containing all its logic and mappings; only functionality shared
    across integrations becomes a `Common_<name>` subprocess. Then open

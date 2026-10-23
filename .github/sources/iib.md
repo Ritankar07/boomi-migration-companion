@@ -118,6 +118,19 @@ artifact it contains, per this rubric (implemented, unchanged, in `scripts/iib_s
   `APPROVE PLAN` is requested, and is re-checked (`--stage built`) by `/migrate` and the
   validation report.
 
+## Mapping rule: one Map per input message
+
+Where the source performs several field transformations, some through external calls
+(lookups, service calls, functions), design **one Boomi Map per input message**, with the
+external calls made inside the map per field (map functions / connector lookups) rather than
+a chain of separate steps. Verify feasibility during `/migration-plan`; fall back to
+separate maps only when a call changes the document structure, and record why.
+
+## Error handling on every process
+
+Every process — `MAIN_*`, `Common_*` and dummy/placeholder processes — includes the basic
+error handling pattern (Try/Catch + exception handling). No exceptions.
+
 ## Redesign vs. as-is (IIB)
 
 The goal is a **well-designed native Boomi integration**, not a node-for-node copy of the

@@ -9,8 +9,13 @@ Flow:
      a skeleton coverage.json with each item "unmapped".
   3. /migration-plan fills coverage.json: for each source item, WHERE it lives in the Boomi
      design (component + shape) or WHY it is intentionally merged / native / dropped.
-  4. `check` verifies nothing is missing, unmapped, or unexplained. /migrate runs it again
-     with --stage built (components must actually exist) and migration_validator includes it.
+  4. `check` verifies nothing is missing, unmapped, or unexplained. It GATES /migration-plan
+     (stage "plan": must pass before APPROVE PLAN). After approval, /migrate only REPORTS
+     (stage "built": issues are warnings, never blockers, never sent back to the plan --
+     unknown functionality is generated as placeholders / dummy processes instead).
+  `gaps` writes MigrationPlan/gap-report.md from /analyze: every unknown found in the source,
+     each with its default resolution (placeholder / dummy process), so nothing is decided
+     late.
 
 Dispositions:
   mapped       -> implemented as its own shape/step            (needs boomi_component)
@@ -23,6 +28,7 @@ Every integration's main process must be named MAIN_<Name>.
 
 Usage:
   python scripts/coverage_verifier.py init  --flow-name N [--ir-json file.json]
+  python scripts/coverage_verifier.py gaps  --flow-name N
   python scripts/coverage_verifier.py check --flow-name N [--stage plan|built]
 """
 
@@ -159,7 +165,44 @@ def check(flow_name: str, stage: str = "plan") -> tuple[bool, list[str], list[st
         for c in sorted(components):
             if c not in reg:
                 errors.append(f"component '{c}' declared in plan but not generated (not in component registry)")
+        # Post-approval the plan is final: report gaps, never block or loop back to planning.
+        warnings = [f"coverage: {e}" for e in errors] + warnings
+        errors = []
     return (not errors), errors, warnings, stats
+
+
+def gap_report(flow_name: str) -> Path:
+    """Write MigrationPlan/gap-report.md: every unknown in the source and its default
+    resolution, so /migration-plan can fold them in and /migrate never has to ask."""
+    ir = ir_mod.IntegrationIR.from_json(ir_path(flow_name))
+    cons = ir.consolidation or {}
+    rows: list[tuple[str, str, str]] = []
+    for q in ir.unresolved_questions:
+        if "not in this package" in q or "not reachable" in q:
+            continue  # listed below as structured External call / Unreachable flow rows
+        res = "dummy process / placeholder component" if any(w in q.lower() for w in ("java", "not in this package", "external", "script", "unreachable", "recursive")) else "placeholder value"
+        rows.append(("Parser finding", q, res))
+    for ext, callers in cons.get("external_invokes", {}).items():
+        rows.append(("External call", f"{ext} (called from {', '.join(callers)})", "dummy process <PLACEHOLDER_EXTERNAL_SERVICE>"))
+    for svc in cons.get("unreachable_cycles", []):
+        rows.append(("Unreachable flow", svc, "dummy process <PLACEHOLDER_PROCESS_LOGIC>"))
+    for c in ir.connections:
+        if c.connector in ("external-service-or-adapter", "unknown", ""):
+            rows.append(("Unresolved connector", c.logical_name, "placeholder connection <PLACEHOLDER_CONNECTOR>"))
+    for dim, v in ir.complexity.dimensions.items():
+        if v.get("tier") == "red":
+            rows.append((f"RED: {dim}", v.get("reason", ""), "dummy process with TODO marker; architect follow-up"))
+    lines = [f"# Gap Report — {flow_name}", "",
+             "Every unknown found during analysis. Each has a default resolution so `/migrate` never",
+             "needs to ask: values become `<PLACEHOLDER_*>`; unknown functions become dummy processes.", "",
+             "| # | Type | Finding | Default resolution |", "|---|---|---|---|"]
+    for n, (t, f, r) in enumerate(rows, 1):
+        lines.append(f"| {n} | {t} | {f.replace('|', '/')} | {r} |")
+    if not rows:
+        lines.append("| - | - | No gaps found | - |")
+    path = _plan_dir(flow_name) / "gap-report.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
 
 
 def render(flow_name: str, stage: str = "plan") -> tuple[bool, str]:
@@ -189,6 +232,8 @@ def main() -> int:
     i.add_argument("--flow-name", required=True)
     i.add_argument("--ir-json", type=Path, help="IR JSON from a parser's --json output (saved as source-ir.json)")
     i.add_argument("--overwrite", action="store_true")
+    g = sub.add_parser("gaps")
+    g.add_argument("--flow-name", required=True)
     c = sub.add_parser("check")
     c.add_argument("--flow-name", required=True)
     c.add_argument("--stage", choices=["plan", "built"], default="plan")
@@ -200,6 +245,9 @@ def main() -> int:
             ir = ir_mod.IntegrationIR.from_dict(json.loads(a.ir_json.read_text(encoding="utf-8")))
         p = init_coverage(a.flow_name, ir, a.overwrite)
         print(f"Coverage matrix written: {p}")
+        return 0
+    if a.cmd == "gaps":
+        print(f"Gap report written: {gap_report(a.flow_name)}")
         return 0
     ok, text = render(a.flow_name, a.stage)
     print(text)

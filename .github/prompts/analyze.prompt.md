@@ -64,6 +64,18 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
 6. Prompt: "Run `/select-flows` to choose which to migrate now, or `/feasibility-detail
    <name>` for a deeper look at one first."
 
+## Thorough analysis and gap discovery (all questions are settled HERE, not later)
+Analysis is the only place unknowns are discovered. Go through the source completely —
+every flow/subflow/service, ESQL/Java/JS body, call, mapping, connection, contract and
+schedule/trigger — and list every gap: calls to services/adapters not in the source, missing
+connection details, Java/script logic that can't be auto-translated, unreachable or recursive
+flows, missing schemas or samples. Then run
+`python scripts/coverage_verifier.py gaps --flow-name <name>` to write
+`MigrationPlan/gap-report.md`, where each gap gets a default resolution (placeholder value,
+placeholder connection, or dummy process). Ask the architect only about gaps that genuinely
+change the design (at `/select-flows` / `/migration-plan`); everything else resolves to a
+placeholder by default. Present the gap list in the inventory output.
+
 ## Persist the IR
 For every analyzed item save its IR to `migration-output/<name>/MigrationPlan/source-ir.json`
 (webMethods/Celigo: pipe the parser's `--json` output to a file and run

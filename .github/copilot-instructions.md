@@ -89,6 +89,19 @@ Details and per-platform notes: `.github/sources/<source_type>.md`.
 
 ---
 
+## Analysis Settles Gaps; Migrate Only Generates
+
+- `/analyze` does the thorough analysis and records every gap (`gap-report.md`). `/migration-plan`
+  resolves every gap (placeholder value / placeholder connection / dummy process) and is the
+  only gate (`coverage_verifier.py check` must pass before `APPROVE PLAN`).
+- After `APPROVE PLAN`, `/migrate` just generates: unknown values → `<PLACEHOLDER_*>`; unknown
+  functionality → dummy process. It never loops back to the plan and never blocks on coverage.
+- One Map per input message, with external field-transformation calls inside the map where
+  feasible.
+- All processes (MAIN, Common, dummy) have basic error handling.
+
+---
+
 ## Human Gates (mandatory, verbatim)
 
 - After `/select-flows` presents scored items and the architect's selection, do not proceed
