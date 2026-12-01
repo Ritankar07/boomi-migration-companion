@@ -1,5 +1,8 @@
 ---
+name: push
 description: "Explicitly push components not yet in Boomi, or changed since their last push — always with a choice of scope"
+agent: agent
+argument-hint: "[flow-name] [component-name]"
 ---
 
 # /push [flow-name] [component-name]
@@ -16,7 +19,7 @@ scope before pushing anything.
 
 1. Resolve `flow-name`:
    - If given as an argument, use it.
-   - If not given, list flows under `migration-output/` that have a component registry and
+   - If not given, list interface folders under `migration-output/` (e.g. `OrderMgmt_CustomerOrder`, `OrderMgmt_Shared`) that have a component registry (`MigrationPlan/component-registry.json`) and
      ask which one.
 
 2. Read the registry for that flow (`scripts/component_registry.py` ->

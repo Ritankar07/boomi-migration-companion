@@ -1,5 +1,8 @@
 ---
+name: mapping
 description: "Build or fix a single Boomi Map component from source transformation logic (ESQL/JavaCompute, FLOW MAP/Java, or Celigo mapping/JS)"
+agent: agent
+argument-hint: "<name> [component-name]"
 ---
 
 # /mapping <name> [component-name]
@@ -9,8 +12,8 @@ Produce (or repair) one Boomi Map component's field-to-field and function logic,
 standalone or as a sub-step of `/migrate` — source-agnostic.
 
 ## Source guide (load first)
-Take the session's `source_type` (set by `/source-connect`; also the first line of `migration-output/_inventory/repo-inventory.md`), then load
-**`.github/sources/<source_type>.md`** (`iib`, `webmethods` or `celigo`) before doing
+Take the session's `source_type` (set by `/source-connect`; also the `source_type` in `.migration-staging/_inventory/session.json`, also the first line of `.migration-staging/_inventory/repo-inventory.md`), then load
+**`.github/sources/<source_type>.md`** (`iib`, `webmethods`, `celigo`, `tibco`, `tdd` or `microservice`) before doing
 anything else. It holds that platform's artifact model, construct→Boomi tables, scoring,
 redesign guidance and placeholder rules. Never apply another platform's guide.
 
@@ -21,10 +24,13 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
      JavaCompute node's field assignments.
    - **webMethods**: a `MAP` step's pipeline transformations from `flow.xml`, or a
      pure-mapping Java service's field assignments.
+   - **Microservice**: the DTO → entity / request conversions the handler reaches (MapStruct `@Mapping`, AutoMapper `ForMember`, setter chains, property / dict assignments) and the request / response DTO fields.
+   - **TDD**: the integration's Mappings table or the Excel/CSV data-mapping sheet the TDD refers to (source field → target field → rule/default/lookup/condition), plus any mapping steps in its Process Flow — one Map per input message; rules the TDD omits become `<PLACEHOLDER_*>`.
+   - **TIBCO**: a Mapper/Assign/XSLT activity's input bindings (XPath expressions), including per-field service calls — design one Map per input message.
    - **Celigo**: an import's `mapping.fields` (extract/generate/lookup/conditional pairs).
 
 2. Build the source and destination profile field trees (from the relevant contract in the
-   `IntegrationIR` — IIB DFDL/XSD, webMethods IS document type, or Celigo file
+   `IntegrationIR` — IIB DFDL/XSD, webMethods IS document type, TIBCO XSD/WSDL schema, or Celigo file
    definition/sample — or from message/pipeline references otherwise).
 
 3. For each field assignment, choose:
@@ -43,7 +49,7 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
    `scripts/placeholder_registry.py` (never hand-written), not a blocked mapping.
 
 6. Write/update the Map component XML under
-   `migration-output/<name>/maps/` (see `boomi_common.COMPONENT_TYPE_SUBFOLDER`).
+   `migration-output/<folder>/maps/` (see `boomi_common.COMPONENT_TYPE_SUBFOLDER`).
 
 7. Summarize the field count mapped directly vs. via function vs. flagged for review.
 

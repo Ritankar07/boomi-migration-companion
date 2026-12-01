@@ -11,17 +11,18 @@ Flow:
      design (component + shape) or WHY it is intentionally merged / native / dropped.
   4. `check` verifies nothing is missing, unmapped, or unexplained. It GATES /migration-plan
      (stage "plan": must pass before APPROVE PLAN). After approval, /migrate only REPORTS
-     (stage "built": issues are warnings, never blockers, never sent back to the plan --
-     unknown functionality is generated as placeholders / dummy processes instead).
-  `gaps` writes MigrationPlan/gap-report.md from /analyze: every unknown found in the source,
-     each with its default resolution (placeholder / dummy process), so nothing is decided
-     late.
+     (stage "built": issues are warnings, never sent back to the plan).
+  `gaps` delegates to build_readiness.py: writes readiness.json + gap-report.md (BLOCKER /
+     REVIEW / PLACEHOLDER / INFO per gap, BUILDABLE / REVIEW / BLOCKED per component).
 
 Dispositions:
   mapped       -> implemented as its own shape/step            (needs boomi_component)
   merged       -> redesigned: folded into another shape        (needs boomi_component + reason)
   native       -> handled natively by Boomi (e.g. retry, msg)  (needs boomi_component + reason)
-  placeholder  -> stubbed, value/component unknown             (needs boomi_component + reason)
+  placeholder  -> ONLY for connection items (conn:*): built with <PLACEHOLDER_*> values
+                  (needs boomi_component + reason). Process logic is never a placeholder.
+  blocked      -> belongs to a component build_readiness marks BLOCKED; not built
+                  (needs reason = the gap id(s))
   dropped      -> intentionally not migrated                   (needs reason)
 
 Every integration's main process must be named MAIN_<Name>.
@@ -43,9 +44,9 @@ import boomi_common as common
 import common_ir as ir_mod
 
 MAIN_PREFIX = "MAIN_"
-DISPOSITIONS = {"mapped", "merged", "native", "placeholder", "dropped"}
+DISPOSITIONS = {"mapped", "merged", "native", "placeholder", "blocked", "dropped"}
 NEEDS_COMPONENT = {"mapped", "merged", "native", "placeholder"}
-NEEDS_REASON = {"merged", "native", "placeholder", "dropped"}
+NEEDS_REASON = {"merged", "native", "placeholder", "blocked", "dropped"}
 
 
 def _plan_dir(flow_name: str) -> Path:
@@ -86,10 +87,17 @@ def init_coverage(flow_name: str, ir: ir_mod.IntegrationIR | None = None, overwr
     old_items = existing.get("items", {})
     cons = ir.consolidation or {}
     items = {}
+    step_comp = {st.id: (st.config or {}).get("boomi_component", "") for st in ir.steps}
     for k, label in expected_items(ir).items():
         entry = {"label": label, "disposition": "unmapped", "boomi_component": "", "boomi_shape": "", "reason": ""}
         if k.startswith("flow:"):
             entry["suggested_component"] = cons.get("service_to_component", {}).get(k[5:], "")
+        elif k.startswith("step:"):
+            entry["suggested_component"] = step_comp.get(k[5:], "")
+        elif k.startswith("map#"):
+            svc = k.split(":", 1)[1].split(":")[0].split(".pipeline")[0] if ":" in k else ""
+            s2c_ = cons.get("service_to_component", {})
+            entry["suggested_component"] = s2c_.get(svc) or next((v for sv, v in s2c_.items() if k.split(":", 1)[1].startswith(sv)), "")
         entry.update({f: v for f, v in old_items.get(k, {}).items() if f != "label"})
         items[k] = entry
     data = {
@@ -118,19 +126,37 @@ def check(flow_name: str, stage: str = "plan") -> tuple[bool, list[str], list[st
     cov = json.loads(cp.read_text(encoding="utf-8"))
     expected = expected_items(ir)
     items = cov.get("items", {})
+    # In a Step-0 folder (one interface, or the project's shared folder), verify only the
+    # source items that belong to this folder's components.
+    import output_layout
+    meta = output_layout.project_meta(flow_name)
+    if meta:
+        import component_registry as _reg
+        mine = set(meta.get("members", [])) | set(_reg.load_registry(flow_name))
+        expected = {k: v for k, v in expected.items()
+                    if (items.get(k, {}).get("boomi_component") or items.get(k, {}).get("suggested_component")) in mine}
+        items = {k: v for k, v in items.items() if k in expected}
+        cov = {**cov, "main_processes": [m for m in cov.get("main_processes", []) if m in mine],
+               "components": [c for c in cov.get("components", []) if c in mine or c in set(_reg.load_registry(flow_name))]}
     components = set(cov.get("components", []))
     mains = cov.get("main_processes", [])
     stats["expected"] = len(expected)
+    try:
+        import build_readiness
+        blocked_set = set(build_readiness.load(flow_name).get("blocked", []))
+    except FileNotFoundError:
+        blocked_set = set()
+        warnings.append("readiness.json not found — run `coverage_verifier.py gaps` (build_readiness) first")
 
-    if not mains:
+    if not mains and not (meta and meta.get("kind") == "shared"):
         errors.append("no main process declared (main_processes is empty)")
     for m in mains:
         if not m.startswith(MAIN_PREFIX):
             errors.append(f"main process '{m}' must be named {MAIN_PREFIX}<IntegrationName>")
-        if m not in components:
+        if m not in components and m not in blocked_set:
             errors.append(f"main process '{m}' is not listed in components")
     ncons = len((ir.consolidation or {}).get("integrations", []))
-    if ncons and len(mains) != ncons:
+    if ncons and len(mains) != ncons and not meta:
         warnings.append(f"{ncons} integration(s) detected in source but {len(mains)} main process(es) declared — confirm redesign")
 
     for k, label in expected.items():
@@ -145,6 +171,12 @@ def check(flow_name: str, stage: str = "plan") -> tuple[bool, list[str], list[st
             errors.append(f"UNMAPPED: {k} — {label}")
             continue
         problem = False
+        if d == "placeholder" and not k.startswith("conn:"):
+            errors.append(f"{k}: process logic cannot be a placeholder — map it, or mark it 'blocked' with the gap id"); problem = True
+        if d == "blocked":
+            comp_ = e.get("boomi_component", "")
+            if comp_ and comp_ not in blocked_set:
+                errors.append(f"{k}: marked blocked but {comp_} is not BLOCKED in readiness.json"); problem = True
         if d in NEEDS_COMPONENT:
             comp = e.get("boomi_component", "")
             if not comp:
@@ -172,36 +204,12 @@ def check(flow_name: str, stage: str = "plan") -> tuple[bool, list[str], list[st
 
 
 def gap_report(flow_name: str) -> Path:
-    """Write MigrationPlan/gap-report.md: every unknown in the source and its default
-    resolution, so /migration-plan can fold them in and /migrate never has to ask."""
-    ir = ir_mod.IntegrationIR.from_json(ir_path(flow_name))
-    cons = ir.consolidation or {}
-    rows: list[tuple[str, str, str]] = []
-    for q in ir.unresolved_questions:
-        if "not in this package" in q or "not reachable" in q:
-            continue  # listed below as structured External call / Unreachable flow rows
-        res = "dummy process / placeholder component" if any(w in q.lower() for w in ("java", "not in this package", "external", "script", "unreachable", "recursive")) else "placeholder value"
-        rows.append(("Parser finding", q, res))
-    for ext, callers in cons.get("external_invokes", {}).items():
-        rows.append(("External call", f"{ext} (called from {', '.join(callers)})", "dummy process <PLACEHOLDER_EXTERNAL_SERVICE>"))
-    for svc in cons.get("unreachable_cycles", []):
-        rows.append(("Unreachable flow", svc, "dummy process <PLACEHOLDER_PROCESS_LOGIC>"))
-    for c in ir.connections:
-        if c.connector in ("external-service-or-adapter", "unknown", ""):
-            rows.append(("Unresolved connector", c.logical_name, "placeholder connection <PLACEHOLDER_CONNECTOR>"))
-    for dim, v in ir.complexity.dimensions.items():
-        if v.get("tier") == "red":
-            rows.append((f"RED: {dim}", v.get("reason", ""), "dummy process with TODO marker; architect follow-up"))
-    lines = [f"# Gap Report — {flow_name}", "",
-             "Every unknown found during analysis. Each has a default resolution so `/migrate` never",
-             "needs to ask: values become `<PLACEHOLDER_*>`; unknown functions become dummy processes.", "",
-             "| # | Type | Finding | Default resolution |", "|---|---|---|---|"]
-    for n, (t, f, r) in enumerate(rows, 1):
-        lines.append(f"| {n} | {t} | {f.replace('|', '/')} | {r} |")
-    if not rows:
-        lines.append("| - | - | No gaps found | - |")
+    """Classify every gap (BLOCKER / REVIEW / PLACEHOLDER / INFO) and every component
+    (BUILDABLE / REVIEW / BLOCKED) via build_readiness; writes readiness.json + gap-report.md."""
+    import build_readiness
+    d = build_readiness.assess(flow_name)
     path = _plan_dir(flow_name) / "gap-report.md"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text(build_readiness.render_md(d), encoding="utf-8")
     return path
 
 

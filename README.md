@@ -1,388 +1,409 @@
-# Multi-Source-to-Boomi Migration Workspace
+# Common Boomi Migration Companion
 
-### GitHub Copilot + Boomi AtomSphere — IBM IIB/ACE, webMethods, and Celigo Migration & Modernization
+> One GitHub Copilot–native workspace for moving integrations to **Boomi AtomSphere** from any
+> of these sources:
+> - IBM IIB / App Connect Enterprise, IBM webMethods, TIBCO BusinessWorks and Celigo integrator.io;
+> - Java / .NET / Python microservices;
+> - a **Technical Design Document** (TDD), when there is no legacy code.
+>
+> Built for the LTM Interop Team / Center for Enablement. Repository / folder
+> name: `common-boomi-migration-companion`.
 
-> AI-assisted workflow for migrating three source platforms — IBM Integration Bus / App
-> Connect Enterprise, IBM webMethods, and Celigo integrator.io — into native Boomi
-> AtomSphere components, through a **single unified migration framework**: one common
-> Intermediate Representation, one dependency-resolved generation/push pipeline, one
-> automatic validation phase, with source-specific parsing as the only thing that differs
-> per platform. Built entirely on GitHub Copilot's own customization features — prompt
-> files (`.github/prompts/`) for slash commands and custom instructions
-> (`.github/copilot-instructions.md`) for the shared knowledge base — plus the standalone
-> Boomi Companion Agent Skill for platform knowledge. No Claude Code or Claude plugin
-> system required anywhere in this workspace.
-> Sibling workspace to [`aina-services-interop-boomi-companion`](https://github.com/Ritankar07/aina-services-interop-boomi-companion)
-> (Java/.NET/Python → Boomi). Built for LTM (Arch Insurance) Interop Team / Center for Enablement.
+It is a single framework, not one tool per platform. Each source has its own parser. Everything
+after parsing is shared:
+- a common Intermediate Representation (IR);
+- gap analysis;
+- blueprint;
+- dependency-resolved generation and push;
+- a production quality gate;
+- automatic validation;
+- documentation.
+
+It runs entirely on GitHub Copilot's own customisation features in VS Code (Copilot Chat,
+Agent mode):
+- prompt files in `.github/prompts/` (the slash commands);
+- the `/setup-environment` Agent Skill in `.github/skills/`, which checks and sets up the
+  workspace;
+- workspace settings, recommended extensions and tasks in `.vscode/`;
+- custom instructions in `.github/copilot-instructions.md`;
+- per-source guides in `.github/sources/`;
+- the design standard in `.github/boomi-production-standards.md`.
+
+The official Boomi Agent Skill supplies platform knowledge. No Claude Code or Claude plugin is
+required.
 
 ---
 
-## Core Migration Concept
+## Contents
 
-This started as an IIB-only accelerator and has been extended into a genuine multi-source
-framework rather than three separate scripts. Each platform has its own source folder and
-parser, but everything downstream — blueprint generation, dependency-resolved component
-creation, push, and automatic validation — is shared:
+- [What it does](#what-it-does)
+- [Supported sources](#supported-sources)
+- [How it works](#how-it-works)
+- [Design principles](#design-principles)
+- [Migration journey](#migration-journey)
+- [Slash commands](#slash-commands)
+- [What each parser extracts](#what-each-parser-extracts)
+- [Gaps: blockers vs placeholders](#gaps-blockers-vs-placeholders)
+- [Production design standard](#production-design-standard)
+- [Common error and audit handlers](#common-error-and-audit-handlers)
+- [Output folders](#output-folders)
+- [Quick start](#quick-start)
+- [Configuration (.env)](#configuration-env)
+- [Repository layout](#repository-layout)
+- [Scripts](#scripts)
+- [Official Boomi Companion skill](#official-boomi-companion-skill)
+- [Documentation](#documentation)
+- [License](#license)
+
+---
+
+## What it does
+
+1. **Connects to the source.** Files are copied into the repo (`/source-connect`) or a Git
+   repository is cloned (`/repo-connect`).
+2. **Parses it thoroughly.** Flow structure in execution order, field-level mappings,
+   connections, contracts, triggers, and the shared logic between integrations.
+3. **Finds every gap before anything is built,** and classifies it:
+   - **BLOCKER:** core logic unknown;
+   - **PLACEHOLDER:** a connection or environment value;
+   - **REVIEW:** needs architect sign-off.
+4. **Asks the architect once** for everything that is missing: handlers, blockers, review
+   items, and design facts such as volumes or idempotency.
+5. **Designs each integration from Boomi's perspective** (not as an as-is copy), as one
+   `MAIN_` process per integration plus `Common_` subprocesses for shared logic. It proves
+   that nothing in the source was missed (coverage check).
+6. **Generates production-grade components** with Try/Catch, metadata auditing, the project's
+   common error and audit handlers, and placeholders for unknown values only.
+7. **Pushes them in dependency order.** Real componentIds are substituted into the components
+   that depend on them, and the quality gate refuses anything below standard.
+8. **Validates automatically,** then deploys and documents on request.
+
+## Supported sources
+
+| Source | Folder | Connect | Input |
+|---|---|---|---|
+| IBM IIB / ACE | `iib-source/<app>/` | `/source-connect` → 1 | `.msgflow`, `.subflow`, `.esql`, JavaCompute `.java`, DFDL / XSD |
+| IBM webMethods | `webmethods-source/<package>/` | `/source-connect` → 2 | `manifest.v3`, `ns/**/node.ndf`, `flow.xml`, `java.frag`, adapter services, document types, triggers |
+| Celigo integrator.io | `celigo-source/<integration>/` | `/source-connect` → 3 | `integration.json`, `flows/`, `exports/`, `imports/`, `connections/`, `scripts/` (Flow Builder and legacy flows) |
+| TIBCO BusinessWorks 5.x / 6.x | `tibco-source/<project>/` | `/source-connect` → 4 | `*.process` (BW5), `*.bwp` (BW6), `*.substvar`, shared resources, XSD / WSDL |
+| Technical Design Document | `tdd-source/<project>/` | `/source-connect` → 5 | `.md`, `.docx`, `.pdf`, plus `.xlsx` / `.csv` data-mapping sheets (template: `templates/tdd-input-template.md`) |
+| Java / .NET / Python microservice | `microservice-source/<service>/` | `/source-connect` → 6, **or** `/repo-connect <git-url>` | Spring / JAX-RS, ASP.NET Core / minimal APIs / Azure Functions, FastAPI / Flask / Celery / APScheduler, plus build and config files |
+
+Each source has its own guide, so one platform can be changed without affecting the others:
+- [`iib.md`](.github/sources/iib.md);
+- [`webmethods.md`](.github/sources/webmethods.md);
+- [`celigo.md`](.github/sources/celigo.md);
+- [`tibco.md`](.github/sources/tibco.md) (draft mapping, not covered by the authoritative mapping document);
+- [`microservice.md`](.github/sources/microservice.md);
+- [`tdd.md`](.github/sources/tdd.md).
+
+The authoritative mapping specification for IIB, webMethods and Celigo is
+[`references/migration-mapping/celigo-webmethods-iib-mapping.md`](references/migration-mapping/celigo-webmethods-iib-mapping.md).
+
+## How it works
 
 ```
-                    Migration Framework
-                           |
-          +----------------+----------------+
-          |                |                |
-        IIB Adapter    webMethods Parser  Celigo Parser
-          |                |                |
-          v                v                v
-   (wraps existing)   flow.xml/manifest  JSON resources
-          |                |                |
-          +----------------+----------------+
-                           |
-              Common Intermediate Representation
-                    (scripts/common_ir.py)
-                           |
-              /migration-plan -> /migrate -> validate
+   iib_ir_adapter  webmethods_parser  celigo_parser  tibco_parser  microservice_parser  tdd_parser
+          \               |                 |             |                |               /
+           +--------------+-----------------+-------------+----------------+--------------+
+                                              |
+                        Common Intermediate Representation (scripts/common_ir.py)
+                  steps (with structure) · field mappings · connections · contracts ·
+                  consolidation (one MAIN_ per integration, Common_ for shared logic) · gaps
+                                              |
+       build_readiness ─ coverage_verifier ─ handler_config ─ blueprint (APPROVE PLAN)
+                                              |
+    output_layout step0 → generate → process_quality gate → dependency_resolver push
+                                              |
+                       migration_validator → /deploy → /document · /unittest
 ```
 
-There is no separate source repository for any platform — you drop artifacts into a
-subfolder under that platform's own folder inside this repo, then point `/source-connect`
-at it:
+## Design principles
 
-| Platform | Source folder | Source artifacts |
+- **Don't guess.** Unknown values become tracked `<PLACEHOLDER_*>` literals. Unknown **logic**
+  becomes a reported BLOCKER and is never invented.
+- **No skeleton processes.** If an integration's core logic is unknown, it is not built. The
+  gaps are reported instead of producing a stub, a dummy process or a "TODO" shape.
+- **Redesign for Boomi.** Every source step must be accounted for. How it is built follows
+  Boomi best practice, and every redesign is stated in the blueprint.
+- **One `MAIN_` process per integration.** It holds all of that integration's logic and
+  mappings. Only logic shared by 2+ integrations becomes a `Common_` subprocess.
+- **One Map per input message.** Field-level lookups and external calls go inside the map.
+- **Ask once, then automate.** `/migration-plan` asks for everything in one batch. After
+  `APPROVE PLAN`, `/migrate` runs end to end, never loops back to planning and never asks
+  design questions.
+- **Human gates:** `YES MIGRATE` (scope) and `APPROVE PLAN` (design). Deployment is a separate,
+  explicit step.
+- **Traceability:**
+  - every Boomi component maps back to its source step;
+  - repository sources record origin, branch and commit SHA;
+  - everything is Git-friendly.
+- **Self-correcting scripts.** Copilot may fix a failing script (never credentials, gates,
+  scoring or validation rules) and logs the fix to `.activity-log/script-fixes.md`.
+
+## Migration journey
+
+| Step | Command | Result |
 |---|---|---|
-| IBM IIB / ACE | [`iib-source/`](iib-source/) | `.msgflow`, `.esql`, JavaCompute `.java`, DFDL `.xsd` |
-| IBM webMethods | [`webmethods-source/`](webmethods-source/) | `manifest.v3`, `flow.xml`, `node.ndf`/`node.idf`, `java.frag` |
-| Celigo integrator.io | [`celigo-source/`](celigo-source/) | `integration.json`, `flows/exports/imports/*.json`, `scripts/*.js` |
+| 1. Connect | `/source-connect` or `/repo-connect` | The platform and folder are chosen (or a repo cloned), and the project short name used as folder prefix is confirmed. Writes `.migration-staging/_inventory/` |
+| 2. Analyze | `/analyze` | The IR is saved, with per-integration GREEN / AMBER / RED scores, the flow outline and the gap report (BUILDABLE / REVIEW / BLOCKED) |
+| 3. Select | `/select-flows` | The scope for this wave, by number, range, controller or score. Gate: **`YES MIGRATE`** |
+| 4. Plan | `/migration-plan` | One batch of questions, frozen handler config, the blueprint for each interface and a passing coverage check. Gate: **`APPROVE PLAN`** |
+| 5. Migrate | `/migrate` | Step 0 creates the output folders. Components are generated, quality-gated and pushed in dependency order, then validated automatically |
+| 6. Re-push | `/push` | Choice-driven re-push of pending, new, changed or single components |
+| 7. Deploy | `/deploy` | STG, then PROD. Checks that the handler Process Route is deployed and that no placeholder credentials remain |
+| 8. Test & document | `/unittest`, `/document` | Test cases, API test data, Postman collections, and the TDD / mapping spec / migration report (Markdown or Confluence) |
 
-The authoritative mapping specification for all three platforms is vendored at
-[`references/migration-mapping/celigo-webmethods-iib-mapping.md`](references/migration-mapping/celigo-webmethods-iib-mapping.md) —
-`.github/copilot-instructions.md`'s conversion tables are a working summary of it.
+```
+/source-connect | /repo-connect → /analyze → /select-flows (YES MIGRATE)
+   → /migration-plan (questions → handlers → blueprint → coverage PASS → APPROVE PLAN)
+   → /migrate (Step 0 folders → generate → quality gate → push → validate)
+   → /push (only if needed) → /deploy → /unittest · /document · /debug
+```
 
----
+## Slash commands
 
-## Three-Pillar Architecture
+All commands run in Copilot Chat with **Agent** selected. Text after a command is passed as
+its arguments (e.g. `/deploy OrderMgmt_CreateOrder --env stg`).
 
-**1. GitHub Copilot (AI Engine)** — custom slash commands (`.github/prompts/*.prompt.md`)
-drive parsing, blueprint generation, and architect-facing summaries; `.github/copilot-instructions.md`
-is auto-loaded into every chat so generated components match platform conventions across
-all three source platforms.
+| Command | Purpose |
+|---|---|
+| `/setup-environment` | Check and set up Python, `.venv` and packages, `.env` and handler settings, VS Code settings, prompt files and skills; optional Boomi connection test. Reports READY / NOT READY |
+| `/source-connect` | Pick a source platform and subfolder. Confirms the project and short name for output-folder prefixes |
+| `/repo-connect` | Clone a Git repo (or copy a local checkout) into the platform's source folder: shallow, git-ignored, commit SHA recorded. Then continues like `/source-connect` |
+| `/analyze` | Parse into the IR, score each integration, write the outline and the gap report |
+| `/feasibility-detail` | Deep-dive one integration beyond its summary score |
+| `/select-flows` | Choose this wave's integrations. Gate: `YES MIGRATE` |
+| `/migration-plan` | Ask for missing information, freeze handlers, design the blueprint, pass the coverage check. Gate: `APPROVE PLAN` |
+| `/migrate` | Step 0 folders, then generate, quality-gate, push in dependency order and validate |
+| `/mapping` | Build or fix one Boomi Map from the source mappings |
+| `/push` | Explicit, choice-driven push |
+| `/pull-component` | Pull an existing AtomSphere component to modify it |
+| `/deploy` | Package and deploy to STG / PROD |
+| `/unittest` | Test cases, Boomi Test mode checklist, API test data and Postman export |
+| `/document` | As-built TDD, mapping spec and migration report → Markdown or Confluence |
+| `/debug` | Fetch execution logs and map the failure back to the source construct |
+| `/marketplace` | Search Boomi Marketplace before hand-building a connector |
+| `/sync-references` | Refresh the local copy of the official Boomi reference docs |
+| `/tidy` | Clean up stale working files (with confirmation) |
 
-**2. Official Boomi Skill (Knowledge Base)** — uses the standalone
-[`boomi-integration`](https://github.com/OfficialBoomi/boomi-integration) Agent Skill (the
-GitHub Copilot-compatible form of Boomi Companion — see "Official Boomi Companion" below)
-for component definitions and platform-approved structures. `references/` is a synced local
-copy of this skill's reference material, so validation works even without installing the
-skill itself.
+## What each parser extracts
 
-**3. Python Automation (Platform Integration)** — `scripts/` contains the source-side
-parsers (`iib_ir_adapter.py`, `webmethods_parser.py`, `celigo_parser.py`), the common IR
-(`common_ir.py`), the dependency-resolved push pipeline (`dependency_resolver.py`), the
-automatic validator (`migration_validator.py`), the placeholder tracker
-(`placeholder_registry.py`), and the AtomSphere API automation (`boomi_*.py`).
+Every parser has a CLI with `--json` (the IR) and `--outline` (a readable step tree):
 
----
-
-## Enterprise Governance & Control
-
-- **Human gates** — nothing is auto-promoted. Explicit typed approvals (`YES MIGRATE`,
-  `APPROVE PLAN`) are required before blueprint generation and before component generation
-  begins. Once approved, `/migrate` runs end-to-end automatically — it does not stop to ask
-  for confirmation after every component (see "Important Operating Principles").
-- **Full audit trail** — every run writes a scored analysis report, migration plan,
-  generated components, dependency-resolution log, and an automatic post-migration
-  validation report to `migration-output/`, versionable in Git.
-- **Credential security** — credentials live only in a gitignored `.env`; nothing is
-  embedded in generated components; missing source configuration becomes a tracked,
-  unmistakable placeholder (`<PLACEHOLDER_...>`) rather than a fabricated real-looking
-  value or a blocked migration.
-- **Platform-spec compliance** — generated components are checked against official Boomi
-  reference materials before any push.
-- **Self-correcting automation** — if a script under `scripts/` fails, Copilot diagnoses and
-  fixes the script itself (never credentials, gates, scoring rules, or validation logic —
-  see `.github/copilot-instructions.md`), logs the fix to `.activity-log/script-fixes.md`,
-  and retries, rather than just reporting the failure back.
-
----
-
-## Migration Journey
-
-| Step | Command | What happens |
+| Source | Command | Highlights |
 |---|---|---|
-| 1. Select source & connect | `/source-connect` | Choose IBM IIB, webMethods, or Celigo, then a subfolder under that platform's source folder |
-| 2. Discover & score | `/analyze` | Parse everything into a common IR; classify **GREEN / AMBER / RED** — rubric differs by platform, output shape doesn't |
-| 3. Select | `/select-flows` | Architect picks what migrates now — confirms `YES MIGRATE` |
-| 4. Generate blueprint | `/migration-plan` | Full component-by-component blueprint, connector selection, error-handling/audit/listener architecture plan, placeholder plan — `APPROVE PLAN` gate |
-| 5. Migrate | `/migrate` | Identifies all components + dependencies, generates them, pushes in dependency-resolved order (real componentIds substituted into dependents), then **automatically validates** — no separate step needed |
-| 6. Fix anything flagged | `/push` (only if the validation report shows gaps) | Explicit, choice-driven re-push |
-| 7. Deploy | `/deploy` | Controlled promotion: Dev → Staging → Production |
-| 8. Document | `/document` | TDD, mapping spec, migration report (including the validation report and placeholder list) → Markdown or Confluence |
+| IIB / ACE | `python scripts/iib_ir_adapter.py <app> --outline` | **Whole application.** Flows in execution order along wired terminals (out / failure / catch / true / false / label), with node settings. Subflows are folded in or become `Common_`. ESQL `SET` statements become field mappings (REFERENCE aliases and `FOR` loops resolved), along with conditions, database operations, PROPAGATE, THROW and EXTERNAL properties. JavaCompute is classified. |
+| webMethods | `python scripts/webmethods_parser.py <pkg> --outline` | Every node classified (flow, Java, adapter, connection, document type, trigger, web-service descriptor). FLOW tree with BRANCH / LOOP / REPEAT / SEQUENCE / EXIT detail. MAPCOPY / MAPSET / transformers become field mappings. Adapter and Java services are leaf operations. WmPublic built-ins get their native Boomi equivalent. Triggers become listener entry points. Names are readable. |
+| Celigo | `python scripts/celigo_parser.py <dir> --outline` | Flow Builder `pageGenerators` / `pageProcessors` / routers and branch filters / response mapping / `_runNextFlowIds` chaining. Mappings (fields, lists, v2, constants, lookups). Hooks are resolved to their scripts. Shared exports and imports are reported. |
+| TIBCO BW5 / BW6 | `python scripts/tibco_parser.py <project> --outline` | Call graph across processes. Transition order with XPath / otherwise / error paths. Mapper input bindings (`value-of`, `for-each`, `if`) become field mappings. Activity config such as SQL, destinations and URLs (never credentials). |
+| Microservice | `python scripts/microservice_parser.py <dir> --outline` | Endpoints, scheduled jobs and listeners, and the code each reaches (two levels). Outbound I/O, decisions and loops, `@Transactional`. DTO fields, MapStruct / AutoMapper / setter mappings, `@ControllerAdvice` / `HTTPException` status mapping. OpenAPI specs. Config keys only, never values. Per-endpoint score. |
+| TDD | `python scripts/tdd_parser.py <dir>` | `Integration:` / `Common:` sections, trigger, process-flow steps, mapping tables or Excel / CSV mapping sheets, systems, data contracts, error handling, test scenarios. Word / PDF structure is rebuilt. |
 
-```
-/source-connect (pick platform + subfolder)
-       ↓
-     /analyze (scores inline, any platform)
-       ↓
-   /select-flows → YES MIGRATE
-       ↓
-   /migration-plan → APPROVE PLAN
-       ↓
-   /migrate  — generate → push in dependency order → resolve real componentIds →
-              substitute into dependents → continue until all created →
-              AUTOMATIC VALIDATION → report
-       ↓ shows: "What next? /push (only if the report flagged gaps) /document /unittest"
-   /push     (explicit — choice menu: all pending / new only / changed only / one component)
-       ↓ shows: "What next? /deploy /document /unittest /debug"
-   /deploy   (package + deploy to STG then PROD)
-       ↓ shows: "What next? /debug /document /unittest"
-   /debug    (if something fails)
-```
+## Gaps: blockers vs placeholders
 
----
+`/analyze` runs `coverage_verifier.py gaps`, which calls `build_readiness.py`. That writes
+`readiness.json` and `gap-report.md`:
 
-## Technical Artifact Decoding
-
-Full conversion tables for all three platforms — msgflow/ESQL/JavaCompute/DFDL for IIB,
-FLOW steps/Java services for webMethods, flows/exports/imports/JS hooks for Celigo — live in
-`.github/copilot-instructions.md`, matched 1:1 against the reference docs under
-`references/steps/` and `references/components/` so `/migrate`'s validation step has
-something concrete to check against. See that file for the full tables; the summary:
-
-| Platform | Complex logic construct | Boomi target |
+| Severity | Meaning | Result |
 |---|---|---|
-| IIB | JavaCompute (external I/O) | Custom Extension — flagged RED, manual review |
-| IIB | ESQL `FOR`/`WHILE`/`THROW` | Map looping / Data Process / Try-Catch |
-| webMethods | Java service | Native shapes/Groovy/custom connector — flagged for review |
-| webMethods | `BRANCH`/`LOOP`/`REPEAT`/`SEQUENCE`/`EXIT` | Decision/Route/Map looping/Try-Catch |
-| webMethods | Main flow + many called flow services | **One Boomi process per integration entry point**; single-use callees folded in; flows shared by 2+ integrations become common subprocesses (proposed in the plan; redesigned from Boomi's perspective where better) |
-| Celigo | JavaScript hook | Map function/Data Process/Decision/subprocess — never auto-translated |
-| Celigo | Router/branch | Decision or Route |
+| **BLOCKER** | Core logic unknown: trigger, source/target system, data contract, a step's behaviour, mapping rules, a called service / subflow / module / script that isn't there, RED patterns | The integration is **not built**. It is listed with what the architect must supply |
+| **PLACEHOLDER** | Connection properties, credentials, endpoints, environment / process-property values | Built with `<PLACEHOLDER_*>` values and tracked in the validation report |
+| **REVIEW** | Custom code that is present and will be translated, built-ins, Common_ candidates, health endpoints, PDF-reconstructed text | Built once the architect accepts it at `/migration-plan` |
+| **INFO** | Defaults applied (e.g. standard error handling) | Informational |
 
-**Connector preference (all platforms)**: outbound REST/HTTP calls default to Boomi
-**HTTP Client**; **REST Client** is used only when HTTP Client can't satisfy a specific
-requirement, with the reasoning recorded in the blueprint. See
-`.github/copilot-instructions.md`'s "Boomi Connector Selection".
+A BLOCKED `Common_` blocks every integration that uses it. The architect's answers are
+recorded with `build_readiness.py resolve --gap <id> --answer "..."`. They are never defaulted.
 
-**Every listener/API process** gets: an API Service Component with headers/resource paths
-declared, the Passthrough-Start subprocess architecture (business logic never embedded
-directly in the listener), and an isolated, replaceable audit branch — see "Boomi API
-Processes", "Listener Process Architecture", and "Audit Framework for Listener/API
-Processes" in `.github/copilot-instructions.md`.
+## Production design standard
 
-**Migration pattern**: `Analyze → IR → Blueprint (approve) → Generate → Push (dependency-resolved) → Validate (automatic) → Document`
+[`.github/boomi-production-standards.md`](.github/boomi-production-standards.md) is applied to
+every design and enforced by `scripts/process_quality.py` before every push:
 
----
+- **`LISTENER_<Name>`** (API / listener triggers only): a thin WSS / API Service Component.
+  It calls `MAIN_` (Passthrough, with Success / Error return paths) and maps errors to 4xx / 5xx.
+- **`MAIN_<Name>`:**
+  - execution context;
+  - **AUDIT START**;
+  - process-wide Try/Catch around the business logic;
+  - **AUDIT END**;
+  - a catch path with **AUDIT ERROR** and the **ERROR HANDLER**.
 
-## Automatic Post-Migration Validation
+  Every audit and handler call sits on its own Branch path, so a handler can never alter the
+  business document.
+- **`Common_<Name>`** (shared logic): Passthrough start, Try/Catch, re-throws to the caller.
+- **Behaviour:**
+  - retries sit at connector level;
+  - business rules use Decision + Exception;
+  - idempotency, volumes / paging and process options are decided on purpose;
+  - auditing is metadata-only and never logs payloads.
+- **Quality gate:** it blocks a push when Try/Catch, an audit slot or a handler slot is
+  missing, or when a path is unwired. It also blocks a Process Route id without the
+  `resource::rout:` prefix, a Stop without `continue`, skeleton or TODO content, and
+  hard-coded secrets.
+- **Naming:**
+  - processes: `LISTENER_` / `MAIN_` / `Common_`;
+  - LTM convention for the rest: `CONN_<System>`, `MAP_<Source>_TO_<Target>`,
+    `<Entity>_<Direction>_<Format>`, `PP_`, `XREF_`, `CACHE_`, `ROUTE_`, `EXT_`.
 
-`/migrate` runs `scripts/migration_validator.py` itself — no separate command needed —
-checking component completeness, reference resolution, and process structure, and produces
-a report like:
+## Common error and audit handlers
+
+Projects that already have a common error handler and/or audit handler call them through a
+**Process Route**. Configure them once in `.env`:
 
 ```
-Migration Validation
-====================
-
-Status: PASSED WITH WARNINGS
-
-Components:
-  Created:     24
-  Expected:    24
-  Missing:      0
-
-References:
-  Valid:       37
-  Broken:       0
-
-Processes:
-  Valid:       8
-  Warnings:    2
-  Errors:      0
-
-Warnings:
-  - CustomerAPI password uses placeholder value.
-  - Cross Reference value was not available and was created with placeholder.
-
-Overall Status: PASSED WITH WARNINGS
+ERROR_HANDLER_MODE=process_route          # or placeholder (no handler) — blank = ask at /migration-plan
+ERROR_HANDLER_PROCESS_ROUTE_ID=<guid>
+ERROR_HANDLER_ROUTE_KEY=<key>
+AUDIT_HANDLER_MODE=process_route
+AUDIT_HANDLER_PROCESS_ROUTE_ID=<guid>
+AUDIT_HANDLER_ROUTE_KEY=<key>             # or AUDIT_HANDLER_ROUTE_KEY_START / _END / _ERROR
+HANDLER_PROPERTY_MAP=integration_name=dpp:DPP_INTEGRATION;status=dpp:DPP_STATUS;error_message=dpp:DPP_ERROR;...
+CORRELATION_ID_SOURCE=execution_id        # or ddp:<name> / dpp:<name>
 ```
 
-Every placeholder used because the source didn't have a real value shows up here and in
-`scripts/placeholder_registry.py`'s report section — the migration never stops to ask for
-each one individually.
+```
+python scripts/handler_config.py status
+python scripts/handler_config.py verify --flow-name <plan-key>   # pulls the Process Route, checks the keys exist
+```
 
----
+- **Placeholder mode:** when a project has no handlers, every slot is a labelled
+  `[PLACEHOLDER] AUDIT START|END|ERROR` / `[PLACEHOLDER] ERROR HANDLER` Notify, with the same
+  metadata. It is reported for replacement.
+- **Frozen config:** the verified configuration is frozen in `MigrationPlan/handlers.json` at
+  plan time. `/migrate` only reads that file.
 
-## Quick Start
+## Output folders
+
+`migration-output/` contains **only `.gitkeep`** until a migration runs. Analysis and planning
+work in `.migration-staging/`. `/migrate` **Step 0**
+(`python scripts/output_layout.py step0 --plan-key <key>`) then creates one folder per approved
+interface:
+
+```
+migration-output/
+  OrderMgmt_CustomerOrder/        <ProjectShort>_<Interface>  (no prefix for a standalone interface)
+    processes/  connections/  profiles/  maps/  properties/
+    MigrationPlan/                blueprint, plan files, project.json, component-registry.json, placeholders.json
+    TestCases/                    test cases, API test data, Postman collections
+    Documentations/               TDD, mapping spec, migration report
+    logs/                         activity.jsonl, generation summary, validation report, deploy / debug logs
+  OrderMgmt_Shared/               Common_ subprocesses and connections / profiles shared by 2+ interfaces
+```
+
+- **Prefix:** `<ProjectShort>` is confirmed by the architect at connect time, never invented.
+- **Interface name:** `<Interface>` is the `MAIN_` name without the prefix.
+- **Blocked interfaces** get no folder.
+- **Shared components** are pushed first and resolved across folders.
+
+## Quick start
+
+You need VS Code (current release) with GitHub Copilot, and Python 3.10+.
+
+1. Open the workspace root in VS Code (`code .` or **File → Open Folder…**) and choose
+   **Trust** when asked.
+2. Install the recommended extensions when prompted: GitHub Copilot Chat, Python, Pylance.
+3. Open Copilot Chat, switch the mode to **Agent**, and run **`/setup-environment`**. It
+   creates `.venv`, installs `requirements.txt`, creates `.env` from the template, and checks
+   everything else.
+4. Select the `.venv` interpreter (`Ctrl+Shift+P` → **Python: Select Interpreter**), fill in
+   `.env` yourself, and run `/setup-environment` again to test the Boomi connection.
+5. Reload the window. Type `/` in chat: all 18 commands should be listed.
+6. Add a source (e.g. copy a package to `webmethods-source/OrderPkg/`), then run
+   `/source-connect` (or `/repo-connect <git-url>`) and `/analyze`.
+
+Without chat, the same setup runs from the terminal:
 
 ```bash
-pip install requests python-dotenv lxml
-
-git clone https://github.com/YOUR-ORG/multi-source-boomi-migration
-cd multi-source-boomi-migration
-code .
-
-cp .env.template .env
-# Fill in BOOMI_API_URL, BOOMI_USERNAME, BOOMI_API_TOKEN, BOOMI_ACCOUNT_ID, etc.
-
-python scripts/boomi_env_check.py --test-auth
-
-# Add source artifacts to the relevant platform folder, e.g.:
-mkdir -p iib-source/MyIibApp            # or webmethods-source/MyPackage, celigo-source/MyIntegration
+python scripts/setup_environment.py --fix        # Windows: py -3 scripts/setup_environment.py --fix
+python scripts/setup_environment.py --test-auth
 ```
 
-Then in VS Code: **Settings → search "prompt files" → enable the prompt files setting
-(`chat.promptFiles`, or confirm `.github/prompts` is listed under
-`chat.promptFilesLocations` on newer VS Code builds) → restart VS Code if it doesn't pick
-them up immediately.** Open Copilot Chat, type `/source-connect`, and continue with `/` to
-see the rest of the commands (they live in `.github/prompts/`, VS Code and Visual Studio's
-real default location for prompt files — not `.github/copilot/prompts/`, which some blog
-posts suggest but isn't recognized out of the box).
+Full setup: [`SETUP-AND-EXECUTION.md`](SETUP-AND-EXECUTION.md). Full walkthrough: [`GUIDE.md`](GUIDE.md).
 
----
+## Configuration (.env)
 
-## Slash Commands
-
-| Command | What It Does |
+| Group | Keys |
 |---|---|
-| `/source-connect` | Choose a source platform (IIB/webMethods/Celigo) and a subfolder — no external repo |
-| `/analyze` | Parse everything for the connected platform into the common IR; score GREEN/AMBER/RED |
-| `/select-flows` | Pick what to migrate now; confirm `YES MIGRATE` |
-| `/migration-plan` | Full blueprint — components, connector selection, error/audit/listener architecture, placeholders — before anything is generated |
-| `/migrate` | Generate components, push in dependency-resolved order, then automatically validate |
-| `/mapping` | Build/fix a Boomi Map component — standalone or auto-invoked by `/migrate` |
-| `/push` | Explicit, choice-driven push for anything not yet in Boomi or changed since its last push |
-| `/deploy` | Package + deploy to STG or PROD |
-| `/document` | TDD, mapping spec, migration report (incl. validation + placeholders) → Markdown or Confluence |
-| `/unittest` | Test cases + Boomi Test mode checklist |
-| `/debug` | Fetch execution logs, diagnose failures |
-| `/pull-component` | Modify an existing AtomSphere component |
-| `/marketplace` | Search Boomi Marketplace before hand-migrating a connector |
-| `/feasibility-detail` | Deeper re-assessment of one item beyond the `/analyze` summary score |
-| `/sync-references` | Refresh local copy of official Boomi reference docs |
-| `/tidy` | Clean workspace artifacts |
+| Boomi API | `BOOMI_API_URL`, `BOOMI_USERNAME`, `BOOMI_API_TOKEN` (raw; encoded at runtime), `BOOMI_ACCOUNT_ID`, `BOOMI_TARGET_FOLDER`, `BOOMI_ENVIRONMENT_ID_STG`, `BOOMI_ENVIRONMENT_ID_PROD`, `BOOMI_TEST_ATOM_ID` |
+| Handlers | `ERROR_HANDLER_*`, `AUDIT_HANDLER_*`, `HANDLER_PROPERTY_MAP`, `CORRELATION_ID_SOURCE`, `HANDLER_WAIT`, `*_ABORT_ON_FAILURE` |
+| Confluence (optional) | `CONFLUENCE_BASE_URL`, `CONFLUENCE_SPACE_KEY`, `CONFLUENCE_USER`, `CONFLUENCE_API_TOKEN` |
 
----
+Rules:
+- `.env` is gitignored.
+- Credentials never appear in generated components.
+- Repository URLs never carry credentials (`/repo-connect` refuses them).
+- Sources are not configured here: they live in the source folders.
 
-## Credential Model (shared with sibling workspace)
+## Repository layout
 
 ```
-BOOMI_API_URL=https://api.boomi.com      # root URL only
-BOOMI_USERNAME=your.email@company.com    # separate from token
-BOOMI_API_TOKEN=raw_token_here           # raw, NOT base64 — encoded at runtime
-BOOMI_ACCOUNT_ID=your_account_id
-BOOMI_TARGET_FOLDER=folder_guid_here     # default folder for new components
-BOOMI_ENVIRONMENT_ID_STG=...
-BOOMI_ENVIRONMENT_ID_PROD=...
-BOOMI_TEST_ATOM_ID=atom_guid
-```
-
-Source is not a credential — it's selected per-session via `/source-connect` against one of
-the three source folders inside this repo.
-
-Full reference: [`.env.template`](.env.template). Verify with `python scripts/boomi_env_check.py --test-auth`.
-
----
-
-## Folder Structure
-
-```
-iib-source/                   ← IBM IIB/ACE artifacts, one subfolder per app
-webmethods-source/            ← IBM webMethods packages, one subfolder per package
-celigo-source/                ← Celigo integrations, one subfolder per integration
 .github/
-  copilot-instructions.md     ← Multi-source knowledge base + scoring rules + self-correction policy (auto-read by Copilot)
-  prompts/                     ← All slash commands (.github/prompts/*.prompt.md — the real default location)
-  skills/                      ← (optional) Agent Skills you install, e.g. boomi-integration
-migration-output/             ← Generated artifacts, one folder per migrated item
-  <item-name>/
-    processes/  connections/  profiles/  maps/  properties/   ← generated Boomi component XML, by type
-    MigrationPlan/             ← blueprint.md, generation-summary.md, deploy-log.md, debug-log.md
-    TestCases/                 ← test-cases.md
-    Documentations/            ← TDD, mapping spec, migration report
-    component-registry.json    ← local component name -> Boomi componentId, type, dependencies, status
-    placeholders.json           ← every placeholder used, for the validation/migration report
-scripts/                      ← Python automation
-  common_ir.py                 ← Shared Intermediate Representation (all three platforms)
-  iib_ir_adapter.py             ← Wraps the existing, unmodified IIB parsers into the common IR
-  iib_msgflow_parser.py / iib_esql_parser.py / iib_javacompute_scanner.py / iib_dfdl_parser.py / iib_scorer.py
-  webmethods_parser.py          ← Parses manifest.v3/flow.xml/java.frag into the common IR
-  celigo_parser.py               ← Parses integration/flow/export/import/JS-hook JSON into the common IR
-  dependency_resolver.py        ← Create → push → resolve real componentId → substitute → continue
-  migration_validator.py        ← Automatic post-migration validation report
-  placeholder_registry.py       ← Tracks every placeholder used for missing source configuration
-  component_registry.py         ← componentId/type/dependency/status tracking per item
-  boomi_*.py                    ← AtomSphere API automation (push/deploy/pull/logs/etc.)
-  confluence_push.py            ← Publish documentation to Confluence Cloud
-templates/                    ← Blueprint, TDD, and mapping-spec templates
-references/                   ← Synced official Boomi reference material + the mapping specification
-  migration-mapping/           ← celigo-webmethods-iib-mapping.md (authoritative source-to-Boomi spec)
-.activity-log/
-  script-fixes.md               ← Log of any self-correction Copilot applied to a script
-preferred_connections.md      ← Connection reuse registry (per platform + subfolder)
-.env                          ← Credentials (gitignored — create from .env.template)
+  copilot-instructions.md          shared knowledge base (auto-read by Copilot)
+  boomi-production-standards.md    the production design standard
+  sources/                         per-source guides: iib, webmethods, celigo, tibco, microservice, tdd
+  prompts/                         slash commands (*.prompt.md)
+  skills/setup-environment/        the /setup-environment Agent Skill (+ any installed Boomi skills)
+.vscode/                           settings (prompt files, skills, instructions), recommended extensions, tasks
+iib-source/  webmethods-source/  celigo-source/  tibco-source/  microservice-source/  tdd-source/
+.migration-staging/                analysis + plan before Step 0 (session, inventory, IR, gaps, blueprints)
+migration-output/                  only .gitkeep until /migrate Step 0
+scripts/                           Python automation (see below)
+templates/                         blueprint, as-built TDD, TDD input, mapping spec
+references/                        official Boomi reference material + the migration mapping spec
+preferred_connections.md           connection reuse registry
+requirements.txt                   Python packages (installed into .venv by /setup-environment)
+.env.template                      configuration template
 ```
 
----
+## Scripts
 
-## Relationship to the Java/.NET/Python Companion
+| Area | Scripts |
+|---|---|
+| Environment | `setup_environment.py` (check / `--fix` / `--test-auth`; used by `/setup-environment`) |
+| Source parsers | `iib_ir_adapter.py` (+ `iib_msgflow_parser.py`, `iib_esql_parser.py`, `iib_javacompute_scanner.py`, `iib_dfdl_parser.py`, `iib_scorer.py`), `webmethods_parser.py`, `celigo_parser.py`, `tibco_parser.py`, `microservice_parser.py`, `tdd_parser.py` |
+| Shared model | `common_ir.py` |
+| Connect & layout | `repo_connect.py`, `output_layout.py` (session, project short name, plan key, Step 0), `scaffold.py` (manual folder creation) |
+| Gaps & coverage | `build_readiness.py`, `coverage_verifier.py` |
+| Handlers & quality | `handler_config.py`, `process_quality.py` |
+| Build & push | `component_registry.py`, `placeholder_registry.py`, `dependency_resolver.py` (incl. cross-folder dependencies and the quality gate), `boomi_push.py`, `boomi_pull.py` |
+| Validate & operate | `migration_validator.py`, `boomi_deploy.py`, `boomi_undeploy.py`, `boomi_logs.py`, `boomi_folder.py`, `boomi_branch.py`, `boomi_marketplace.py`, `boomi_env_check.py` |
+| Test & document | `export_postman.py`, `confluence_push.py` |
 
-This workspace is deliberately structured to mirror
-[`aina-services-interop-boomi-companion`](https://github.com/Ritankar07/aina-services-interop-boomi-companion)
-so the two can share the Boomi-side scripts (`boomi_push.py`, `boomi_deploy.py`, etc.), the
-credential model, the governance gates, and the documentation pipeline. Only the
-**source-side parsing layer** (`iib_ir_adapter.py`, `webmethods_parser.py`,
-`celigo_parser.py`, `common_ir.py`) and the `/analyze`–`/migration-plan`–`/migrate` logic
-differ, because each platform's artifact model is fundamentally different from a REST
-codebase's (controllers/services/DTOs) — that's exactly why the common IR exists, so the
-rest of the pipeline (blueprint format, dependency resolution, validation, documentation)
-doesn't have to differ per platform.
+## Official Boomi Companion skill
 
-## Official Boomi Companion (GitHub Copilot install)
-
-Boomi Companion is built primarily as a **Claude Code plugin**; the full plugin experience
-(marketplace, commands like `/freshies`) is Claude-only. For GitHub Copilot, install the
-underlying **standalone Agent Skill** instead — same platform knowledge, no plugin
-commands:
+Boomi Companion is primarily a Claude Code plugin. For GitHub Copilot, install the standalone
+Agent Skills:
 
 ```bash
 gh skill install OfficialBoomi/boomi-integration
 gh skill install OfficialBoomi/boomi-marketplace
 ```
 
-This installs to `.github/skills/<skill-name>/` (Copilot's project-scope default for `gh
-skill install`). If your `gh` CLI doesn't support skill installs, clone
-[`OfficialBoomi/boomi-integration`](https://github.com/OfficialBoomi/boomi-integration)
-manually and copy its contents into `.github/skills/boomi-integration/`.
+They install to `.github/skills/<skill-name>/`. Without `gh skill`, clone
+[`OfficialBoomi/boomi-integration`](https://github.com/OfficialBoomi/boomi-integration) into
+`.github/skills/boomi-integration/`.
 
-This workspace adds the multi-source migration-specific layer (flow analysis, feasibility
-scoring, selection, blueprint generation, dependency-resolved generation, automatic
-validation) on top — that layer lives entirely in `.github/prompts/` and `scripts/`, and
-works whether or not you install the Boomi skill. The skill is a knowledge boost for
-Copilot, not a dependency of this workspace's commands.
+`references/` holds a synced copy of the reference material, so generation and validation work
+even without the skill. Refresh it with `/sync-references`.
+
+This companion also absorbs the Java / .NET / Python capability of the earlier
+[`aina-services-interop-boomi-companion`](https://github.com/Ritankar07/aina-services-interop-boomi-companion)
+workspace. That covers `/repo-connect`, API discovery and scoring, and Postman test collections.
+It keeps the same credential model, Boomi-side scripts and governance gates.
 
 ## Documentation
 
-- [`GUIDE.md`](GUIDE.md) — full workflow guide
-- [`SETUP-AND-EXECUTION.md`](SETUP-AND-EXECUTION.md) — step-by-step setup
-- [`preferred_connections.md`](preferred_connections.md) — connection reuse registry
-- [`references/migration-mapping/celigo-webmethods-iib-mapping.md`](references/migration-mapping/celigo-webmethods-iib-mapping.md) — the authoritative source-to-Boomi mapping specification
+- [`GUIDE.md`](GUIDE.md): end-to-end walkthrough of a migration wave.
+- [`SETUP-AND-EXECUTION.md`](SETUP-AND-EXECUTION.md): installation, configuration, troubleshooting.
+- [`.github/boomi-production-standards.md`](.github/boomi-production-standards.md): design standard.
+- [`.github/sources/`](.github/sources/): per-source migration guides.
+- Source folder READMEs: how to lay out each source's files.
+- [`templates/`](templates/): blueprint, TDD input template, as-built TDD, mapping spec.
 
 ## License
 
-Custom-built for LTM internal use. The Boomi Companion skill and reference material vendored
-under `references/` are licensed under
+Custom-built for LTM internal use. The Boomi Companion skill and reference material under
+`references/` are licensed under
 [BSD-2-Clause](https://github.com/OfficialBoomi/boomi-integration/blob/main/LICENSE) (see
-also `references/LICENSE-boomi-integration.txt`).
-
-## Per-source guides
-
-Source-specific behavior lives in separate files so one platform can be changed without
-affecting the others: [`.github/sources/iib.md`](.github/sources/iib.md),
-[`.github/sources/webmethods.md`](.github/sources/webmethods.md),
-[`.github/sources/celigo.md`](.github/sources/celigo.md). Cross-source rules stay in
-`.github/copilot-instructions.md`.
-
-## Main processes and coverage check
-
-Each integration is built as one `MAIN_<IntegrationName>` process holding all its logic and
-mappings; only functionality shared across integrations becomes a `Common_<name>` subprocess.
-After the redesign, `scripts/coverage_verifier.py` checks `MigrationPlan/coverage.json` so no
-source step, mapping, connection, data contract or webMethods flow service is missed — each
-is mapped to a Boomi component or explicitly merged/native/placeholder/dropped with a reason.
+`references/LICENSE-boomi-integration.txt`).

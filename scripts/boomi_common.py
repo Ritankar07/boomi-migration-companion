@@ -31,12 +31,18 @@ REQUIRED_VARS = [
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ACTIVITY_LOG_DIR = REPO_ROOT / ".activity-log"
 MIGRATION_OUTPUT_DIR = REPO_ROOT / "migration-output"
+# Analysis / plan state BEFORE /migrate Step 0 (migration-output/ holds only .gitkeep until then).
+STAGING_DIR = REPO_ROOT / ".migration-staging"
+INVENTORY_DIR = STAGING_DIR / "_inventory"
 
 # One top-level source folder per supported platform, selected by /source-connect.
 SOURCE_DIRS = {
     "iib": REPO_ROOT / "iib-source",
     "webmethods": REPO_ROOT / "webmethods-source",
     "celigo": REPO_ROOT / "celigo-source",
+    "tibco": REPO_ROOT / "tibco-source",
+    "tdd": REPO_ROOT / "tdd-source",
+    "microservice": REPO_ROOT / "microservice-source",
 }
 
 
@@ -135,18 +141,53 @@ def log_activity(action: str, detail: dict[str, Any]) -> None:
     log_file = ACTIVITY_LOG_DIR / f"{datetime.date.today().isoformat()}.jsonl"
     with open(log_file, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
+    # Per-interface copy once the interface's output folder exists (logs/activity.jsonl).
+    flow = detail.get("flow_name") if isinstance(detail, dict) else None
+    if flow and output_exists(flow):
+        with open(flow_output_dir(flow) / "logs" / "activity.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
 
 
-def flow_output_dir(flow_name: str, ensure: bool = True) -> Path:
-    """Root output folder for one migrated source process/flow/integration:
-    migration-output/<flow_name>/ with the component-type subfolders from requirement #11
-    (processes, connections, profiles, maps, properties, MigrationPlan, TestCases,
-    Documentations)."""
-    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in flow_name)
-    d = MIGRATION_OUTPUT_DIR / safe_name
-    if ensure:
-        for sub in COMPONENT_TYPE_SUBFOLDER.values():
-            (d / sub).mkdir(parents=True, exist_ok=True)
+def safe_name(name: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in name).strip("_")
+
+
+def output_exists(flow_name: str) -> bool:
+    return (MIGRATION_OUTPUT_DIR / safe_name(flow_name)).is_dir()
+
+
+def flow_output_dir(flow_name: str, ensure: bool = False) -> Path:
+    """migration-output/<folder>/ for one interface (e.g. OrderMgmt_CustomerOrder) or the
+    project's shared folder (e.g. OrderMgmt_Shared).
+
+    It is created ONLY by /migrate Step 0 (output_layout.py step0 -> create_output_structure).
+    `ensure=True` therefore refuses to create it implicitly; it raises instead, so nothing
+    appears under migration-output/ before a migration actually runs."""
+    d = MIGRATION_OUTPUT_DIR / safe_name(flow_name)
+    if ensure and not d.is_dir():
+        raise ConfigError(
+            f"migration-output/{safe_name(flow_name)}/ does not exist yet — it is created by /migrate Step 0 "
+            f"(python scripts/output_layout.py step0 ...). Analysis/plan files live in "
+            f".migration-staging/<plan-key>/MigrationPlan/ until then.")
+    return d
+
+
+def create_output_structure(folder_name: str) -> Path:
+    """/migrate Step 0: create migration-output/<folder>/ with every standard subfolder."""
+    d = MIGRATION_OUTPUT_DIR / safe_name(folder_name)
+    for sub in OUTPUT_SUBFOLDERS:
+        (d / sub).mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def plan_dir(flow_name: str) -> Path:
+    """MigrationPlan folder: inside migration-output/<folder>/ once Step 0 created it,
+    otherwise the staging area .migration-staging/<key>/MigrationPlan/."""
+    if output_exists(flow_name):
+        d = MIGRATION_OUTPUT_DIR / safe_name(flow_name) / "MigrationPlan"
+    else:
+        d = STAGING_DIR / safe_name(flow_name) / "MigrationPlan"
+    d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -163,17 +204,23 @@ COMPONENT_TYPE_SUBFOLDER = {
     "plan": "MigrationPlan",
     "test": "TestCases",
     "doc": "Documentations",
+    "log": "logs",
 }
+
+# Every interface folder gets exactly these subfolders at Step 0.
+OUTPUT_SUBFOLDERS = ["processes", "connections", "profiles", "maps", "properties",
+                     "MigrationPlan", "TestCases", "Documentations", "logs"]
 
 
 def component_type_dir(flow_name: str, component_type: str, ensure: bool = True) -> Path:
-    """Resolve the folder a specific component type lives in for a flow, e.g.
-    component_type_dir('CustomerOrder', 'map') -> migration-output/CustomerOrder/maps/.
-    Unknown types fall back to 'processes/' rather than inventing a new folder silently —
-    /migrate should always pass one of the known COMPONENT_TYPE_SUBFOLDER keys."""
+    """Folder for a component type, e.g. ('OrderMgmt_CustomerOrder', 'map') ->
+    migration-output/OrderMgmt_CustomerOrder/maps/. 'plan' resolves via plan_dir() (staging
+    before Step 0). Every other type requires the Step-0 folder to exist. Unknown types fall
+    back to 'processes/' rather than inventing a new folder."""
+    if component_type == "plan":
+        return plan_dir(flow_name)
     base = flow_output_dir(flow_name, ensure=ensure)
-    sub = COMPONENT_TYPE_SUBFOLDER.get(component_type, "processes")
-    d = base / sub
+    d = base / COMPONENT_TYPE_SUBFOLDER.get(component_type, "processes")
     if ensure:
         d.mkdir(parents=True, exist_ok=True)
     return d

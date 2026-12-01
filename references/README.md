@@ -14,7 +14,7 @@ Last synced: see [`.last-sync`](.last-sync).
   `map_step.md`, `try_catch_step.md`, `route_step.md`, `start_step.md`,
   `data_process_step.md`, `exception_step.md`, `branch_step.md`, connector-type steps, etc.).
   This is the primary validation source for `/migrate`'s node-to-shape conversions — the
-  conversion tables in `.github/copilot-instructions.md` use this vocabulary
+  conversion tables in `.github/sources/*.md` use this vocabulary
   ("Decision Step", "Map Step", "Try/Catch Step"...) deliberately, so they line up 1:1
   with the files here.
 - **`components/`** — reference docs for design-time components (`process_component.md`,
@@ -31,17 +31,19 @@ Last synced: see [`.last-sync`](.last-sync).
   failed execution.
 - **`migration-mapping/`** — NOT part of the synced Boomi Companion material; this is the
   vendored authoritative source-to-Boomi mapping specification
-  (`celigo-webmethods-iib-mapping.md`) covering all three source platforms. `/sync-references`
+  (`celigo-webmethods-iib-mapping.md`) covering IIB, webMethods and Celigo. TIBCO,
+  microservice and TDD mappings live only in their `.github/sources/*.md` guides (TIBCO's is a
+  draft). `/sync-references`
   does not touch this folder — it's maintained separately, by hand, when the mapping spec
   itself changes.
 
 ## How `/migrate` uses this
 
-Before writing a generated component to its `migration-output/<item>/<processes|connections|profiles|maps|properties>/`
+Before writing a generated component to its `migration-output/<ProjectShort>_<Interface>/<processes|connections|profiles|maps|properties>/`
 subfolder, `/migrate` checks the relevant file here (e.g. a Decision Shape generation is
 checked against `steps/decision_step.md`'s XML structure and attribute requirements) and
 flags anything that doesn't match rather than pushing a component that would fail platform
-validation. If a source construct — from any of the three platforms — doesn't have an
+validation. If a source construct — from any source platform — doesn't have an
 obvious file here, that's a signal to flag it for architect review rather than guessing at
 the XML shape.
 

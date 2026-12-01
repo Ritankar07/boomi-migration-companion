@@ -25,6 +25,23 @@ Also check for: **Subflows** (`.subflow` — treat as Boomi sub-processes), **Me
 (legacy MRM — treat like DFDL), and **`.project`/`.bar` metadata** (deployment descriptors —
 inform environment/queue/endpoint config, not logic).
 
+### What the parser gives you (use all of it in the plan)
+
+Run `python scripts/iib_ir_adapter.py <app-folder> --outline [--json]` for the whole application.
+
+| Output (IR) | Content |
+|---|---|
+| `consolidation.flow_outlines` | Each flow / subflow in execution order, following wired terminals (`[out]`, `[failure]`, `[catch]`, `[true]`, `[false]`, labels), with node settings (queue, URL, data source, filter expression, label) and the linked ESQL module / Java class / subflow |
+| `consolidation.integrations[]` | One per flow with an input node (`trigger` listener / schedule / file); `calls_shared` lists the `Common_` subflows |
+| `consolidation.shared_subprocesses` | Subflows used by 2+ flows (single-use subflows are folded in) |
+| `steps[].config` | `node_type`, `properties`, `wired` terminals; `esql` (conditions, db_operations, propagates, throws, calls); `java` (classification, Boomi target, external I/O) |
+| `mappings` | ESQL `SET` target ← source as copy / constant / function / expression, with REFERENCE aliases and `FOR` loops resolved (`loop over …`) and domain prefixes (`XMLNSC`, `JSON.Data`, `DFDL`, …) removed |
+| `connections` | Database tables touched by ESQL (`INSERT` / `UPDATE` / `DELETE` / `SELECT` / `PASSTHRU`) |
+| gaps | Missing ESQL module / Java class / subflow / CALLed procedure, and unrecognised node types → BLOCKER. JavaCompute with external I/O and Java procedures → REVIEW. UDPs / `EXTERNAL` variables → process properties (placeholder values) |
+
+User subflows (`xmi:type="com/acme/Audit.subflow:…"`) are recognised as subflow calls, not as
+unknown node types.
+
 ### Msgflow node → Boomi shape
 
 | IIB Node | Boomi Shape | Notes |
@@ -113,7 +130,7 @@ artifact it contains, per this rubric (implemented, unchanged, in `scripts/iib_s
 - After the redesign, **verify nothing in the source was missed**: `/migration-plan` fills
   `MigrationPlan/coverage.json` (every source step, mapping, connection, data contract —
   and every flow service for webMethods — mapped to a Boomi component/shape, or marked
-  merged / native / placeholder / dropped **with a reason**). Run
+  merged / native / dropped **with a reason** (`placeholder` only for connection items, `blocked` for items of a BLOCKED integration)). Run
   `python scripts/coverage_verifier.py check --flow-name <name>`; it must PASS before
   `APPROVE PLAN` is requested, and is re-checked (`--stage built`) by `/migrate` and the
   validation report.
@@ -126,10 +143,17 @@ external calls made inside the map per field (map functions / connector lookups)
 a chain of separate steps. Verify feasibility during `/migration-plan`; fall back to
 separate maps only when a call changes the document structure, and record why.
 
-## Error handling on every process
+## Error handling and auditing on every process
 
-Every process — `MAIN_*`, `Common_*` and dummy/placeholder processes — includes the basic
-error handling pattern (Try/Catch + exception handling). No exceptions.
+Every process gets the production pattern in `.github/boomi-production-standards.md`:
+- a process-wide Try/Catch;
+- `MAIN_` audits START / END / ERROR (metadata only) and calls the ERROR HANDLER on the catch
+  path, using the common handlers from `handlers.json` (Process Route) or `[PLACEHOLDER]`
+  Notify slots when the project has none;
+- `Common_` re-throws to its caller;
+- `LISTENER_` returns a mapped error response.
+
+`process_quality.py` enforces this before push.
 
 ## Redesign vs. as-is (IIB)
 
@@ -140,10 +164,9 @@ looping, MQ plumbing that Boomi handles natively), propose the Boomi-idiomatic d
 state what changed and why in the blueprint. Preserve business behavior, never the IIB
 structure for its own sake. Flag every redesign for architect review at `APPROVE PLAN`.
 
-## Missing components and values → placeholders
+## Missing values → placeholders; missing logic → BLOCKER (no skeletons)
 
-Anything the IIB source does not provide or that cannot be resolved (external/unknown
-services, missing connections, endpoints, credentials, mappings targets, queue names,
-etc.) must be created as a **placeholder** — a component stub or a `<PLACEHOLDER_*>`
-value — recorded through `scripts/placeholder_registry.py`. Never block, never guess, never
-fabricate. Placeholders appear in the validation report automatically.
+- **Placeholder** (built, tracked via `scripts/placeholder_registry.py`): unknown queue managers/queue names, HTTP endpoints, credentials, DB data sources, user-defined property values.
+- **BLOCKER** (integration not built, gap reported for the architect): a JavaCompute/ESQL module whose source isn't in the folder, a subflow or library that's missing, an unknown message model, a node type with no known behaviour.
+  `build_readiness.py` classifies them. `/migration-plan` asks for the missing information.
+  Nothing is ever generated as a skeleton, dummy process or stub. Never guess, never fabricate.

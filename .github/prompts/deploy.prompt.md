@@ -1,5 +1,8 @@
 ---
+name: deploy
 description: "Package and deploy pushed components to STG then PROD"
+agent: agent
+argument-hint: "<flow-name> [--env stg|prod]"
 ---
 
 # /deploy <flow-name> [--env stg|prod]
@@ -24,9 +27,16 @@ defined by `BOOMI_ENVIRONMENT_ID_STG` / `BOOMI_ENVIRONMENT_ID_PROD`.
    a connection whose credential is still `<PLACEHOLDER_...>` to anywhere beyond a
    throwaway test environment needs an explicit architect confirmation first; halt and warn
    before a PROD deploy if any remain unresolved.
-6. Log deployment (component, environment, timestamp, result) to
-   `migration-output/<flow-name>/MigrationPlan/deploy-log.md`.
-7. Show a "what next?" menu: `/debug` (if issues), `/document`, `/unittest`.
+6. **Handler prerequisites.** If `MigrationPlan/handlers.json` uses `process_route`: Process
+   Route participants are not bundled with the parent process. Before deploying, confirm that
+   the handler Process Route component(s) and their handler subprocesses are already deployed
+   in the target environment, using the AtomSphere deployment queries. If they are not, halt
+   and report it. Never deploy the project's common handlers on its behalf. If any
+   `[PLACEHOLDER]` audit or error-handler slots remain, warn before STG and halt before PROD
+   unless the architect explicitly confirms.
+7. Log deployment (component, environment, timestamp, result) to
+   `migration-output/<folder>/logs/deploy-log.md`.
+8. Show a "what next?" menu: `/debug` (if issues), `/document`, `/unittest`.
 
 ## Notes
 - To roll back, use `scripts/boomi_undeploy.py` directly — this prompt does not automate

@@ -1,5 +1,8 @@
 ---
+name: pull-component
 description: "Pull an existing AtomSphere component for modification"
+agent: agent
+argument-hint: "<component-id-or-name>"
 ---
 
 # /pull-component <component-id-or-name>
@@ -12,7 +15,7 @@ e.g. to fix a post-deployment issue without redoing the whole `/migrate` pipelin
 
 1. Invoke `scripts/boomi_pull.py --component <id-or-name> --out <path>` to fetch the
    component XML.
-2. Save it to the correct subfolder under `migration-output/<flow-name>/` for its component
+2. Save it to the correct subfolder under `migration-output/<folder>/` for its component
    type (`processes/`, `connections/`, `profiles/`, `maps/`, `properties/` — see
    `boomi_common.COMPONENT_TYPE_SUBFOLDER`), inferring flow-name and type from the
    component's folder path/metadata if not given.

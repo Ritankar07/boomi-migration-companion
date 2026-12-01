@@ -47,10 +47,12 @@ PLACEHOLDER_KINDS = {
     "PROCESS_PROPERTY_VALUE": "<PLACEHOLDER_PROCESS_PROPERTY_VALUE>",
     "CONNECTION_SECRET": "<PLACEHOLDER_CONNECTION_SECRET>",
     "ENVIRONMENT_VALUE": "<PLACEHOLDER_ENVIRONMENT_VALUE>",
-    # Unknown functionality: a dummy process/connector/subprocess is generated in its place.
-    "PROCESS_LOGIC": "<PLACEHOLDER_PROCESS_LOGIC>",
-    "EXTERNAL_SERVICE": "<PLACEHOLDER_EXTERNAL_SERVICE>",
+    # Connection-level values only. Unknown PROCESS LOGIC is never a placeholder: it is a
+    # BLOCKER reported by build_readiness.py and the integration is not built.
     "CONNECTOR": "<PLACEHOLDER_CONNECTOR>",
+    # No common handler in this project: a labelled Notify sits in the handler slot.
+    "AUDIT_HANDLER": "<PLACEHOLDER_AUDIT_HANDLER>",
+    "ERROR_HANDLER": "<PLACEHOLDER_ERROR_HANDLER>",
 }
 
 
@@ -64,7 +66,7 @@ class PlaceholderEntry:
 
 
 def _path(flow_name: str) -> Path:
-    return common.flow_output_dir(flow_name, ensure=True) / "placeholders.json"
+    return common.plan_dir(flow_name) / "placeholders.json"
 
 
 def load(flow_name: str) -> list[dict]:

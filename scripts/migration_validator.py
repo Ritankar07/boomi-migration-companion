@@ -9,10 +9,12 @@ Checks, per requirement #6:
   Reference validation  — every component reference resolves to a real componentId, no
                            references point at missing components, all process
                            dependencies exist.
-  Process validation    — expected shapes present, connectors configured, profiles/maps
-                           correctly referenced, process properties exist, cross references
-                           exist, error handling exists where required, listener/API
-                           processes contain the required audit branches.
+  Process validation    — process_quality.py on every process XML: Try/Catch wired,
+                           audit START/END/ERROR + error-handler slots per handlers.json,
+                           Process Route ids prefixed, Stops valid, no unwired paths, no
+                           skeleton processes, no TODO/NOT IMPLEMENTED, no hard-coded secrets.
+  Blocked components    — integrations not built because core logic is unknown are listed
+                           (with gap ids) as warnings, never as skeletons.
 
 Produces the exact report format requested, via render_report().
 """
@@ -52,11 +54,12 @@ class ValidationResult:
     placeholder_warnings: list[str] = field(default_factory=list)
     coverage_errors: list[str] = field(default_factory=list)
     coverage_summary: str = ""
+    blocked_components: dict = field(default_factory=dict)  # name -> [gap ids]  (not built by design)
 
     @property
     def status(self) -> str:
         has_errors = bool(self.missing_components or self.broken_references or any(p.errors for p in self.process_checks))
-        has_warnings = bool(self.coverage_errors or self.duplicate_components or self.placeholder_warnings or any(p.warnings for p in self.process_checks))
+        has_warnings = bool(self.blocked_components or self.coverage_errors or self.duplicate_components or self.placeholder_warnings or any(p.warnings for p in self.process_checks))
         if has_errors:
             return "FAILED"
         if has_warnings:
@@ -89,7 +92,8 @@ def _check_reference_validation(flow_name: str, expected_names: list[str]) -> tu
         entry = reg.get(name, {})
         for dep in entry.get("depends_on", []):
             dep_entry = reg.get(dep)
-            if dep_entry and dep_entry.get("component_id") and dep_entry.get("status") == "pushed":
+            if (dep_entry and dep_entry.get("component_id") and dep_entry.get("status") == "pushed") \
+                    or resolver.external_component_id(flow_name, dep):
                 valid += 1
             else:
                 broken.append(f"{name} -> {dep}")
@@ -97,32 +101,28 @@ def _check_reference_validation(flow_name: str, expected_names: list[str]) -> tu
 
 
 def _check_process_validation(flow_name: str, process_names: list[str]) -> list[ProcessCheck]:
-    """Structural process checks against what's actually on disk / in the registry. This is
-    deliberately conservative: it flags what it can verify mechanically (referenced
-    components resolved, an error-handling marker present in the generated XML, an audit
-    branch marker present for listener/API processes) rather than attempting full semantic
-    validation of arbitrary generated XML."""
+    """Structural production checks on every generated process (process_quality.py):
+    Try/Catch wired, audit START/END/ERROR + error handler slots built per the frozen
+    handlers.json, no skeletons, no unwired paths, no bare Process Route ids, no secrets."""
+    import process_quality
     reg = registry.load_registry(flow_name)
     checks = []
     for name in process_names:
         entry = reg.get(name, {})
         pc = ProcessCheck(name=name, ok=True)
-
-        local_file = entry.get("local_file")
-        full_path = common.flow_output_dir(flow_name, ensure=False) / local_file if local_file else None
-        text = full_path.read_text(encoding="utf-8") if full_path and full_path.exists() else ""
-
         for dep in entry.get("depends_on", []):
             dep_entry = reg.get(dep, {})
-            if not (dep_entry.get("component_id") and dep_entry.get("status") == "pushed"):
+            if not (dep_entry.get("component_id") and dep_entry.get("status") == "pushed") \
+                    and not resolver.external_component_id(flow_name, dep):
                 pc.errors.append(f"unresolved reference to {dep}")
-
         if entry.get("component_type") == "process":
-            if "<!--NO_ERROR_HANDLING-->" in text:
-                pc.warnings.append("no error handling marker found — review Try/Catch coverage")
-            if entry.get("is_listener") and "<!--NO_AUDIT_BRANCH-->" in text:
-                pc.warnings.append("listener/API process missing required audit branch")
-
+            if not entry.get("local_file"):
+                pc.errors.append("no local file registered")
+            else:
+                errs, warns = process_quality.check_file(flow_name, entry["local_file"], process_quality.role_for(name, entry),
+                                                         bool(entry.get("is_listener")))
+                pc.errors += errs
+                pc.warnings += warns
         pc.ok = not pc.errors
         checks.append(pc)
     return checks
@@ -149,6 +149,18 @@ def validate_flow(flow_name: str, expected_component_names: list[str] | None = N
         placeholder_warnings=placeholder_registry.warning_lines(flow_name),
     )
     # Source coverage: nothing present in the source flow may be missed by the redesign.
+    try:
+        import build_readiness
+        rd = build_readiness.load(flow_name)
+        import output_layout
+        meta = output_layout.project_meta(flow_name)
+        # In a Step-0 interface folder, report only that interface; the project's other blocked
+        # interfaces have no folder and stay listed in the staging gap report.
+        if not meta:
+            result.blocked_components = {c: rd["components"][c]["gaps"] or rd["components"][c]["blocked_by_dependency"]
+                                         for c in rd.get("blocked", [])}
+    except FileNotFoundError:
+        pass
     ok, _cov_err, cov_warn, st = coverage_verifier.check(flow_name, stage="built")
     result.coverage_errors = list(_cov_err) + list(cov_warn)  # report-only after APPROVE PLAN; never blocks
     result.coverage_summary = f"{st['covered']}/{st['expected']} source items accounted for"
@@ -190,6 +202,9 @@ def render_report(result: ValidationResult) -> str:
         f"  {result.coverage_summary or 'not run'}",
         f"  Notes:       {len(result.coverage_errors)} (report-only)",
         "",
+        "Not Built (blocked — gaps reported, no skeletons):",
+        f"  Blocked:     {len(result.blocked_components)}",
+        "",
         "Processes:",
         f"  Valid:       {process_valid}",
         f"  Warnings:    {process_warnings}",
@@ -197,7 +212,8 @@ def render_report(result: ValidationResult) -> str:
         "",
     ]
 
-    all_warnings = list(result.placeholder_warnings) + list(result.coverage_errors)
+    all_warnings = [f"NOT BUILT {c}: gaps {', '.join(g)} (see MigrationPlan/gap-report.md)" for c, g in result.blocked_components.items()]
+    all_warnings += list(result.placeholder_warnings) + list(result.coverage_errors)
     for p in result.process_checks:
         all_warnings.extend(f"{p.name}: {w}" for w in p.warnings)
 

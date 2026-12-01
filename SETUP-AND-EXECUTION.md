@@ -1,142 +1,257 @@
-# Setup and Execution
+# Setup and Execution — Common Boomi Migration Companion
+
+This workspace runs in **VS Code with GitHub Copilot Chat in Agent mode**. Every migration
+step is a slash command (a prompt file in `.github/prompts/`, or an Agent Skill in
+`.github/skills/`), and the commands run the Python scripts in `scripts/` in VS Code's terminal.
+Nothing here needs Claude Code or any Claude plugin.
+
+The quickest route: open the folder, install the recommended extensions, then type
+**`/setup-environment`** in Copilot Chat. It checks everything below and fixes what it safely
+can. The rest of this page is the same setup done by hand, plus troubleshooting.
 
 ## Prerequisites
 
-- Python 3.10+
-- VS Code (or Visual Studio 2022 17.10+/2026) with GitHub Copilot Chat — this workspace is
-  built for GitHub Copilot, not Claude Code; nothing here requires Claude Code or the Claude
-  plugin system
-- A Boomi AtomSphere account with API access (username + API token, not a login password)
-- Source artifacts (or exports) from whichever of IBM IIB/ACE, IBM webMethods, or Celigo
-  integrator.io you're migrating — there's no external repo to connect to; see step 6
+| What | Why | Check |
+|---|---|---|
+| **VS Code**, current stable release | Prompt files with `agent:` front matter and Agent Skills need a recent version | Help → About |
+| **GitHub Copilot** access, signed in to VS Code | Copilot Chat in Agent mode runs the commands | Copilot icon in the status bar |
+| **Python 3.10+** on PATH | Every script | `python --version` (Windows: `py -3 --version`) |
+| A **Boomi AtomSphere** account with API access | Push, deploy, logs (username + API token, not a password) | — |
+| **git** (optional) | `/repo-connect` | `git --version` |
+| **GitHub CLI** `gh` 2.90+ (optional) | `/repo-connect` fallback; `gh skill install` for the Boomi skill | `gh --version` |
+| **poppler `pdftotext`** (optional) | Best text extraction from PDF TDDs (`pypdf` is the fallback) | `pdftotext -v` |
 
-## 1. Install dependencies
+On Windows, install Python from python.org and tick **"Add python.exe to PATH"**. Organisation
+policy can switch off Copilot agent mode or prompt files. If `/` shows no workspace commands
+after the steps below, ask your GitHub / VS Code administrator.
 
-```bash
-pip install requests python-dotenv lxml
-```
-
-`lxml` is required (not just `xml.etree`) because the IIB msgflow/DFDL parsers and the
-webMethods `flow.xml` parser need proper namespace-aware XPath handling.
-
-## 2. Clone and open
+## 1. Open the folder in VS Code
 
 ```bash
-git clone https://github.com/YOUR-ORG/multi-source-boomi-migration
-cd multi-source-boomi-migration
+git clone https://github.com/YOUR-ORG/common-boomi-migration-companion   # or unzip the workspace
+cd common-boomi-migration-companion
 code .
 ```
 
-## 3. Configure credentials
+Or use **File → Open Folder…** and choose the **workspace root** (the folder that holds
+`.github/`, `scripts/` and `README.md`). Open the folder itself, not a parent folder, otherwise
+VS Code won't find `.github/prompts/` and `.github/skills/`.
+
+When VS Code asks **"Do you trust the authors of the files in this folder?"**, choose **Trust**.
+In Restricted Mode, chat customisations and terminal commands are disabled.
+
+## 2. Install the recommended extensions
+
+The workspace recommends its extensions in `.vscode/extensions.json`. Accept the
+**"Install recommended extensions"** prompt, or open the Extensions view, filter by
+`@recommended` and install:
+- **GitHub Copilot** and **GitHub Copilot Chat** (sign in with your GitHub account);
+- **Python** and **Pylance** (Microsoft).
+
+## 3. Run `/setup-environment`
+
+1. Open Copilot Chat: `Ctrl+Alt+I` (Windows / Linux), `Ctrl+Cmd+I` (macOS), or the chat icon
+   in the title bar.
+2. In the mode picker at the bottom of the chat box, choose **Agent**.
+3. Type `/setup-environment` and press Enter. Approve the terminal commands Copilot asks to run.
+
+The skill runs `python scripts/setup_environment.py`, then `--fix`. That:
+- creates the `.venv` virtual environment and installs `requirements.txt` into it;
+- creates `.env` from `.env.template` if it doesn't exist (it never overwrites or reads your
+  values);
+- adds any missing `.vscode` settings and extension recommendations;
+- creates missing source folders and `migration-output/.gitkeep`;
+- checks Python, git, gh, pdftotext, the `.env` keys (names only, never values), the handler
+  settings, every prompt file and skill, and that all scripts compile.
+
+It finishes with **READY** or **NOT READY** and the one thing to do next. You can run the same
+checks without chat:
 
 ```bash
+python scripts/setup_environment.py              # check only, changes nothing
+python scripts/setup_environment.py --fix        # set up / repair
+python scripts/setup_environment.py --test-auth  # add a read-only Boomi connection test
+```
+
+They're also under **Terminal → Run Task…** as "Boomi companion: check environment",
+"set up / repair environment" and "test Boomi connection".
+
+### Doing it by hand instead
+
+```powershell
+# Windows (PowerShell)
+python -m venv .venv
+.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -r requirements.txt
+copy .env.template .env
+```
+
+```bash
+# macOS / Linux
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 cp .env.template .env
 ```
 
-Fill in:
-- `BOOMI_API_URL`, `BOOMI_USERNAME`, `BOOMI_API_TOKEN`, `BOOMI_ACCOUNT_ID` — required
-- `BOOMI_TARGET_FOLDER`, `BOOMI_ENVIRONMENT_ID_STG`, `BOOMI_ENVIRONMENT_ID_PROD`,
-  `BOOMI_TEST_ATOM_ID` — required before `/migrate`/`/push`/`/deploy`
-- `CONFLUENCE_*` — only needed for `/document --confluence`
+On a corporate network, pip needs access to PyPI. Set `HTTPS_PROXY`, or configure your company
+index in `pip.ini` (Windows) / `pip.conf` (macOS, Linux).
 
-There's no source-path variable to configure — each source platform's artifacts live
-inside this repo, selected per-session with `/source-connect` (see step 6).
+## 4. Select the interpreter
 
-Verify:
+`Ctrl+Shift+P` → **Python: Select Interpreter** → choose the one in `.venv`. Then open a **new**
+terminal (`Ctrl+Shift+``). Its prompt should start with `(.venv)`. Copilot's commands run in
+these terminals, so they pick up the right packages.
+
+## 5. Fill in `.env`
+
+Open `.env` in the editor and fill it in yourself. Never paste credentials into chat. The file
+is git-ignored, and the workspace settings make Copilot ask before editing it.
+
+| Keys | When needed |
+|---|---|
+| `BOOMI_API_URL`, `BOOMI_USERNAME`, `BOOMI_API_TOKEN` (raw, not base64), `BOOMI_ACCOUNT_ID` | Before `/migration-plan` (handler check) and anything that talks to Boomi |
+| `BOOMI_TARGET_FOLDER`, `BOOMI_ENVIRONMENT_ID_STG`, `BOOMI_ENVIRONMENT_ID_PROD`, `BOOMI_TEST_ATOM_ID` | Before `/migrate`, `/push`, `/deploy` |
+| `ERROR_HANDLER_*`, `AUDIT_HANDLER_*`, `HANDLER_PROPERTY_MAP`, `CORRELATION_ID_SOURCE` | Common error / audit handlers (below) |
+| `CONFLUENCE_*` | Only for `/document --confluence` |
+
+Source folders are **not** configured here. Sources live inside the repo and are chosen per
+session with `/source-connect` or `/repo-connect`.
+
+**Common error and audit handlers.** If the project already has a common error handler and/or
+audit handler:
+- set `ERROR_HANDLER_MODE=process_route` / `AUDIT_HANDLER_MODE=process_route`;
+- add the Process Route component ID(s) and the route key(s);
+- add `HANDLER_PROPERTY_MAP`: the dynamic process or document properties the handlers read.
+
+If it has none, set the modes to `placeholder`. If you leave them blank, `/migration-plan` asks
+before anything is built.
+
+Then verify the connection:
 
 ```bash
-python scripts/boomi_env_check.py --test-auth
+python scripts/setup_environment.py --test-auth
 ```
 
-## 4. Enable Copilot prompt files
+or run `/setup-environment` again. A 401 / 403 means a wrong user name or token, or no API
+access on the account. A connection or proxy error means the network can't reach the Boomi API.
 
-In VS Code: **Settings → search "prompt files"**. Depending on your VS Code version you'll
-see either a `chat.promptFiles` boolean to switch on, or `.github/prompts` already listed
-(and enabled) under `chat.promptFilesLocations` — either way, `.github/prompts/` is the
-correct, out-of-the-box location this workspace uses (some blog posts suggest
-`.github/copilot/prompts/`; that path is **not** recognized by VS Code or Visual Studio
-without extra config, so don't move the prompt files there). Restart VS Code if commands
-don't appear immediately.
+## 6. Reload and check the slash commands
 
-In Visual Studio 2022 17.10+ or Visual Studio 2026, `.github/prompts/` is picked up
-automatically with no setting to toggle.
+`Ctrl+Shift+P` → **Developer: Reload Window**. In Copilot Chat (**Agent** mode), type `/`.
+You should see all 18 workspace commands:
 
-Open Copilot Chat (`Ctrl+Shift+I` in VS Code). Typing `/` should list every command in
-`.github/prompts/`, including `/source-connect`, `/analyze`, `/migration-plan`, `/migrate`.
+| Stage | Commands |
+|---|---|
+| Set up | `/setup-environment` |
+| Connect & analyze | `/source-connect`, `/repo-connect`, `/analyze`, `/feasibility-detail`, `/select-flows` |
+| Plan & build | `/migration-plan`, `/migrate`, `/mapping`, `/push`, `/pull-component`, `/marketplace` |
+| Run & support | `/deploy`, `/unittest`, `/document`, `/debug` |
+| Housekeeping | `/sync-references`, `/tidy` |
 
-## 5. Install the official Boomi Companion skill (optional but recommended)
+Type text after a command to pass arguments, e.g. `/deploy OrderMgmt_CreateOrder --env stg`.
+The hint shown in the chat box gives each command's arguments.
 
-Boomi Companion ships two ways: a **Claude Code plugin** (`bc-integration` — not usable
-here since you're on GitHub Copilot) and a **standalone Agent Skill**
-(`OfficialBoomi/boomi-integration`) that works in any tool supporting the open Agent Skills
-standard, including GitHub Copilot. Use the standalone skill:
+**What makes them appear:**
+- Every prompt file has `name`, `description`, `agent: agent` and `argument-hint` front matter.
+- The skill's `name` matches its folder (`setup-environment`).
+- `.vscode/settings.json` turns on prompt files (`chat.promptFiles`,
+  `chat.promptFilesLocations`), Agent Skills (`chat.useAgentSkills`) and the custom instructions
+  (`github.copilot.chat.codeGeneration.useInstructionFiles`). Newer VS Code versions have these
+  on by default and may grey out the older setting names; that's harmless.
+- `/skills` (a built-in command) opens the skills list, where `setup-environment` should appear.
+
+**Visual Studio 2022 17.10+ / 2026** also picks up `.github/prompts/` and
+`.github/copilot-instructions.md`. The workspace is built and tested for VS Code.
+
+**Optional: fewer approval prompts.** Copilot asks before each terminal command. To
+auto-approve only this workspace's local setup and analysis scripts, you can add a rule like
+the one below to your **user** settings. These scripts read the source and write only inside
+the workspace; the only Boomi call among them is the read-only connection test of
+`setup_environment.py --test-auth`. Leave push, deploy and anything that changes Boomi on
+manual approval. Your organisation may manage this setting.
+
+```json
+"chat.tools.terminal.autoApprove": {
+  "/^(\\.venv[\\\\/](bin|Scripts)[\\\\/])?python(3)? scripts[\\\\/](setup_environment|iib_ir_adapter|webmethods_parser|celigo_parser|tibco_parser|microservice_parser|tdd_parser|coverage_verifier|build_readiness|output_layout)\\.py\\b/": true
+}
+```
+
+## 7. Install the official Boomi Agent Skill (optional, recommended)
 
 ```bash
 gh skill install OfficialBoomi/boomi-integration
 gh skill install OfficialBoomi/boomi-marketplace
 ```
 
-`gh skill install` resolves the correct target directory for your agent automatically — for
-Copilot at project scope that's `.github/skills/<skill-name>/`. If you don't have the `gh`
-CLI's skill support, install manually instead: clone or download
-[`OfficialBoomi/boomi-integration`](https://github.com/OfficialBoomi/boomi-integration) and
-copy its skill contents into `.github/skills/boomi-integration/` in this repo (needs a
-`SKILL.md` whose `name` field matches the folder name — see the repo's own README for
-specifics).
+These install into `.github/skills/` next to `setup-environment`, and need `gh` 2.90 or later.
+Without `gh skill`, copy the skill folder from
+[`OfficialBoomi/boomi-integration`](https://github.com/OfficialBoomi/boomi-integration) into
+`.github/skills/boomi-integration/`. The folder name must match the `name` in its `SKILL.md`,
+or VS Code silently skips it.
 
-**What this does and doesn't give you:** the Agent Skills open standard doesn't support
-commands, so Boomi Companion's own commands (`/freshies`, `/tidy-up`, etc.) won't be
-available even with the skill installed — that's fine, this workspace's own commands in
-`.github/prompts/` are unrelated and unaffected either way. What you *do* get is broader
-Boomi platform knowledge Copilot can draw on beyond this workspace's own scripts and
-`references/` folder (which is itself a synced copy of this same skill's reference material
-— see `references/README.md`).
+The skill adds Boomi platform knowledge. Boomi Companion's own Claude Code commands are not part
+of it and aren't needed. `references/` already holds a synced copy of its reference material;
+refresh it with `/sync-references`.
 
-Then run `/sync-references` once to refresh `references/` if it's been a while since this
-workspace was set up.
+## 8. Add a source and run a first pass
 
-## 6. Add your source and run a first pass
-
-Copy or extract your source artifacts into a new subfolder under the right platform folder:
+Copy or extract your source artifacts into a new subfolder under the right platform folder.
+Each folder's `README.md` describes the layout it expects:
 
 ```bash
-# IBM IIB / ACE
-mkdir -p iib-source/OrderProcessingApp
-# copy your .msgflow, .esql, JavaCompute .java, and DFDL .xsd files in
-
-# IBM webMethods
-mkdir -p webmethods-source/OrderProcessingPkg
-# copy your manifest.v3, ns/ tree (node.ndf/node.idf/flow.xml/java.frag), etc. in
-
-# Celigo integrator.io
-mkdir -p celigo-source/OrderProcessingIntegration
-# copy your integration.json, flows/exports/imports/connections/*.json, scripts/*.js in
+mkdir -p iib-source/OrderProcessingApp          # .msgflow, .subflow, .esql, JavaCompute .java, DFDL .xsd
+mkdir -p webmethods-source/OrderProcessingPkg   # manifest.v3, ns/ tree (node.ndf, flow.xml, java.frag)
+mkdir -p celigo-source/OrderProcessingIntegration   # integration.json, flows/, exports/, imports/, scripts/
+mkdir -p tibco-source/OrderProject              # *.process (BW5) or *.bwp (BW6), *.substvar, schemas
+mkdir -p microservice-source/order-service      # or clone with /repo-connect <git-url>
+mkdir -p tdd-source/OrderPlatform               # .md / .docx / .pdf + Excel / CSV mapping sheets
 ```
 
-Then:
+Then, in Copilot Chat (Agent mode):
 
 ```
-/source-connect
+/source-connect          (or /repo-connect <git-url>)
 /analyze
 ```
 
-`/source-connect` will ask which platform and which subfolder. Review the scored inventory
-before selecting anything for migration — this is read-only against the source and writes
-nothing to Boomi, so it's safe to run repeatedly. You can analyze multiple sources across
-platforms in the same session by re-running `/source-connect` with a different platform and
-subfolder.
+`/source-connect` asks:
+- which platform and which subfolder;
+- whether the source is part of a project, and the project's **short name** (e.g. `OrderMgmt`),
+  which becomes the prefix of the output folders. A standalone interface gets no prefix.
+
+`/analyze` writes the scored inventory and the gap report to `.migration-staging/`. Review them
+before selecting anything for migration.
+
+This is read-only against the source and writes nothing to Boomi, so it's safe to run
+repeatedly. `migration-output/` stays empty (only `.gitkeep`) until `/migrate` Step 0 creates the
+interface folders. The end-to-end walkthrough is in [`GUIDE.md`](GUIDE.md).
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
-| `/` shows no commands in Copilot Chat | Prompt files setting not enabled, VS Code not restarted, or the files ended up in `.github/copilot/prompts/` instead of the correct `.github/prompts/` |
+| `/` shows no workspace commands in Copilot Chat | Wrong folder opened (open the workspace root, not its parent); workspace not trusted (Restricted Mode); window not reloaded; VS Code or Copilot Chat out of date; or an organisation policy disables prompt files / agent mode. Run `python scripts/setup_environment.py`: it validates every prompt file and skill |
+| Commands appear but Copilot only describes the steps instead of running them | Chat is in **Ask** mode. Switch the mode picker to **Agent** |
+| `/setup-environment` is missing but the other commands appear | Agent Skills are off or unsupported in your VS Code version. Update VS Code, check `chat.useAgentSkills`, or run `python scripts/setup_environment.py --fix` in the terminal (or **Run Task…**) |
+| `python` is not recognised (Windows) | Python isn't on PATH. Reinstall from python.org with "Add python.exe to PATH" ticked, or use `py -3`, then reopen VS Code |
+| `ModuleNotFoundError` from a script | The terminal isn't using `.venv`. Select the `.venv` interpreter, open a new terminal, or run `/setup-environment` |
+| `pip install` fails with a proxy / SSL error | Corporate network: set `HTTPS_PROXY` or your company's PyPI index in `pip.ini` / `pip.conf`, then run `--fix` again |
+| `.venv\Scripts\Activate.ps1 cannot be loaded` | PowerShell execution policy. Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or use Command Prompt |
 | `boomi_env_check.py --test-auth` fails with HTTP 401/403 | Wrong `BOOMI_USERNAME`/`BOOMI_API_TOKEN`, or token doesn't have API access enabled for the account |
-| `iib_msgflow_parser.py` reports many `unrecognized-type` nodes | Custom/vendor IIB nodes not in the canonical mapping table — add them to `NODE_TYPE_TO_BOOMI` in `scripts/iib_msgflow_parser.py` and to the conversion table in `.github/copilot-instructions.md` |
+| `iib_msgflow_parser.py` reports many `unrecognized-type` nodes | Custom/vendor IIB nodes not in the canonical mapping table — add them to `NODE_TYPE_TO_BOOMI` in `scripts/iib_msgflow_parser.py` and to the conversion table in `.github/sources/iib.md` |
 | `webmethods_parser.py` finds no `flow.xml`/`java.frag` | Confirm the subfolder is a complete package directory (`manifest.v3` at its root, `ns/` tree beneath it), not a partial file selection |
-| `celigo_parser.py` reports "No flow JSON files found" | Confirm the integration export used the expected layout — `flows/*.json` directly under the subfolder, or `integrations/<id>/flows/*.json` |
+| `celigo_parser.py` reports "No flow JSON files found" | Flow definitions must sit in a folder named `flows/` (at any depth under the subfolder, e.g. `integrations/<id>/flows/*.json`). Check the export is complete |
+| `/repo-connect` refuses with "The repository URL contains credentials" | Intentional. Remove the user name / token from the URL and authenticate with your git credential helper, SSH key or `gh auth login` |
+| `/repo-connect` fails with "gh fallback also failed" | Both `git clone` and `gh repo clone` failed: check network access to the Git host, the branch name and your authentication. Or copy the code in and use `/source-connect` |
+| `migration-output/<folder>/ does not exist yet` | Expected before `/migrate`. Analysis and plan files live in `.migration-staging/<plan-key>/MigrationPlan/`; interface folders are created only by `/migrate` Step 0 |
+| `coverage_verifier.py check` reports FAIL | A source step, mapping, connection or contract isn't mapped to a Boomi component or given a merged / native / dropped / blocked disposition. `/migration-plan` fixes the design before showing the plan |
+| An integration is BLOCKED in the gap report | Its core logic is unknown (trigger, system, data contract, a step's behaviour, mapping rules, a missing called service). Supply the information at `/migration-plan`; it is never built as a skeleton |
 | `/migrate` reports components stuck in `blocked` | A dependency cycle, or a `{{component:X}}` token referencing a component not in this run — fix the blueprint via `/migration-plan`, don't hand-edit the token |
 | `/deploy --env prod` refuses to run | STG deployment for that item hasn't been confirmed successful in the current session, or an unresolved placeholder credential was found — both intentional |
+| `[QUALITY GATE] <process> not pushed` | `process_quality.py` found a production defect (missing Try/Catch, audit or handler slot, unwired path, skeleton, secret). Fix the process XML and re-run `/push`; never remove the error handling or audit slots to pass the gate |
+| `handlers.json not found` | `/migration-plan` did not finish the handler step. Run `python scripts/handler_config.py verify --flow-name <name>` (or `freeze` for placeholder mode) |
+| `ModuleNotFoundError: openpyxl` / `pypdf` | `pip install openpyxl pypdf` — needed only for TDD input with Excel mapping files or PDFs (`pdftotext`, from poppler-utils, is used first for PDFs) |
 | `ModuleNotFoundError: lxml` | Run `pip install lxml` — required for the IIB msgflow/DFDL parsers and the webMethods `flow.xml` parser |
 | `/source-connect <name>` says the subfolder doesn't exist | Add it under the right platform folder first — see that folder's `README.md`; it never searches outside that platform's own folder |
 | A script under `scripts/` throws a traceback | Expected behavior is for Copilot to diagnose, fix, log the fix to `.activity-log/script-fixes.md`, and retry automatically — see the "Self-Correcting Scripts" section of `.github/copilot-instructions.md`. If it stops and reports instead, the failure was ambiguous enough to need your input |

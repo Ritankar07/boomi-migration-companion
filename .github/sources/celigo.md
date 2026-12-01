@@ -14,6 +14,19 @@ destination object, operation, mappings, lookups, batching), `connections/*.json
 (sanitized — connector type, endpoint, auth method), `scripts/*.js` (JavaScript hooks).
 Parsed by `scripts/celigo_parser.py`.
 
+### What the parser gives you (use all of it in the plan)
+
+Run `python scripts/celigo_parser.py <dir> --outline [--json]`.
+
+| Output (IR) | Content |
+|---|---|
+| `consolidation.flow_outlines` | Per flow: trigger (schedule cron / webhook), SOURCE exports, LOOKUP exports, DESTINATION imports, ROUTER → BRANCH (input filter) → processors, THEN RUN next flows |
+| `consolidation.integrations[]` | One `MAIN_<Flow>` per enabled flow that starts on its own; flows started only by `_runNextFlowIds` are folded in (1 caller) or become `Common_` (2+) |
+| `consolidation.shared_operations` | Exports / imports used by several flows: build them once as shared connector operations |
+| `steps[].config` | adaptor, endpoint / query / object / operation, delta field, paging, filter, transform, hooks (+ script complexity signals), connection name, `proceed_on_failure` |
+| `mappings` | Import `mapping.fields`, `mapping.lists[]`, mapping v2 (nested), hard-coded values (defaults), lookups (static map → Cross Reference), response mappings, export transform rules |
+| gaps | Missing export / import / script / next flow → BLOCKER. Flow with no schedule, webhook or caller → trigger BLOCKER. JS hooks → REVIEW (code is present). Connections → placeholders. Disabled flows → listed |
+
 ### Celigo construct → Boomi target
 
 | Celigo Construct | Boomi Target Pattern | Migration Notes |
@@ -62,7 +75,7 @@ dimensions in `scripts/common_ir.COMPLEXITY_DIMENSIONS`, per the mapping documen
 - After the redesign, **verify nothing in the source was missed**: `/migration-plan` fills
   `MigrationPlan/coverage.json` (every source step, mapping, connection, data contract —
   and every flow service for webMethods — mapped to a Boomi component/shape, or marked
-  merged / native / placeholder / dropped **with a reason**). Run
+  merged / native / dropped **with a reason** (`placeholder` only for connection items, `blocked` for items of a BLOCKED integration)). Run
   `python scripts/coverage_verifier.py check --flow-name <name>`; it must PASS before
   `APPROVE PLAN` is requested, and is re-checked (`--stage built`) by `/migrate` and the
   validation report.
@@ -75,10 +88,17 @@ external calls made inside the map per field (map functions / connector lookups)
 a chain of separate steps. Verify feasibility during `/migration-plan`; fall back to
 separate maps only when a call changes the document structure, and record why.
 
-## Error handling on every process
+## Error handling and auditing on every process
 
-Every process — `MAIN_*`, `Common_*` and dummy/placeholder processes — includes the basic
-error handling pattern (Try/Catch + exception handling). No exceptions.
+Every process gets the production pattern in `.github/boomi-production-standards.md`:
+- a process-wide Try/Catch;
+- `MAIN_` audits START / END / ERROR (metadata only) and calls the ERROR HANDLER on the catch
+  path, using the common handlers from `handlers.json` (Process Route) or `[PLACEHOLDER]`
+  Notify slots when the project has none;
+- `Common_` re-throws to its caller;
+- `LISTENER_` returns a mapped error response.
+
+`process_quality.py` enforces this before push.
 
 ## Redesign vs. as-is (Celigo)
 
@@ -88,10 +108,9 @@ it gives a better solution (e.g. merge export + import hooks into Maps, replace 
 Boomi shapes or scripts), and state each redesign and why in the blueprint for architect
 review. Preserve business behavior.
 
-## Missing components and values → placeholders
+## Missing values → placeholders; missing logic → BLOCKER (no skeletons)
 
-Anything the Celigo source does not provide or that cannot be resolved (external/unknown
-services, missing connections, endpoints, credentials, mappings targets, queue names,
-etc.) must be created as a **placeholder** — a component stub or a `<PLACEHOLDER_*>`
-value — recorded through `scripts/placeholder_registry.py`. Never block, never guess, never
-fabricate. Placeholders appear in the validation report automatically.
+- **Placeholder** (built, tracked via `scripts/placeholder_registry.py`): connection credentials, endpoints, environment-specific settings.
+- **BLOCKER** (integration not built, gap reported for the architect): a JS hook whose script isn't exported, a flow step referencing a missing export/import, a lookup without data.
+  `build_readiness.py` classifies them. `/migration-plan` asks for the missing information.
+  Nothing is ever generated as a skeleton, dummy process or stub. Never guess, never fabricate.

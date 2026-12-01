@@ -64,6 +64,16 @@ class EsqlModule:
     call_targets: list[str] = field(default_factory=list)
     tier: str = "green"
     tier_reasons: list[str] = field(default_factory=list)
+    # Logic detail for the plan (field-level, not just counts)
+    set_mappings: list[dict] = field(default_factory=list)     # {target, source, kind, expr, loop}
+    conditions: list[str] = field(default_factory=list)
+    db_operations: list[dict] = field(default_factory=list)    # {op, table}
+    propagates: list[str] = field(default_factory=list)        # TERMINAL 'out1' / LABEL 'X'
+    throws: list[str] = field(default_factory=list)
+    external_properties: list[str] = field(default_factory=list)  # DECLARE x EXTERNAL -> process property
+    procedures: list[str] = field(default_factory=list)        # CREATE FUNCTION/PROCEDURE in this module
+    java_procedures: list[str] = field(default_factory=list)   # LANGUAGE JAVA EXTERNAL NAME
+    uses_environment: bool = False
 
 
 def _strip_comments(text: str) -> str:
@@ -108,10 +118,70 @@ def parse_esql(path: Path) -> list[EsqlModule]:
             statement_counts=counts,
             call_targets=call_targets,
         )
+        _extract_logic(mod, body)
         _score_module(mod)
         modules.append(mod)
 
     return modules
+
+
+DOMAIN_PREFIX = re.compile(r"^(Output|Input)Root\.(XMLNSC|XMLNS|XML|JSON\.Data|JSON|DFDL|MRM|BLOB|SOAP\.Body|MIME)\.?", re.I)
+SET_RX = re.compile(r"^\s*SET\s+([^=;]+?)\s*=\s*(.+?);", re.I | re.M | re.S)
+REF_RX = re.compile(r"DECLARE\s+(\w+)\s+REFERENCE\s+TO\s+([\w.\[\]*{}'\"]+)", re.I)
+FOR_RX = re.compile(r"^\s*FOR\s+(\w+)\s+AS\s+([\w.\[\]*{}'\"]+?)\s+DO\b(.*?)\bEND\s+FOR\s*;", re.I | re.M | re.S)
+DB_RX = re.compile(r"\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|FROM)\s+Database\.([\w.{}]+)", re.I)
+
+
+def norm_path(p: str) -> str:
+    """OutputRoot.XMLNSC.Order.Id -> Order/Id ; InputRoot.JSON.Data.lines.Item[] -> lines/Item[]"""
+    p = p.strip()
+    p = DOMAIN_PREFIX.sub("", p)
+    p = re.sub(r"\[\s*>?\s*\]|\[\s*<\s*\]", "[]", p)
+    return p.replace(".", "/")
+
+
+def _extract_logic(mod: EsqlModule, body: str) -> None:
+    aliases = {a: t for a, t in REF_RX.findall(body)}
+    loops = [(m.start(), m.end(), m.group(1), m.group(2)) for m in FOR_RX.finditer(body)]
+    for a, t in [(l[2], l[3]) for l in loops]:
+        aliases.setdefault(a, t)
+
+    def resolve(expr: str) -> str:
+        head = expr.split(".", 1)[0]
+        if head in aliases:
+            rest = expr[len(head):]
+            return resolve(aliases[head]) + rest if aliases[head].split(".", 1)[0] != head else aliases[head] + rest
+        return expr
+
+    for m in SET_RX.finditer(body):
+        tgt, src = " ".join(m.group(1).split()), " ".join(m.group(2).split())
+        loop = next((l[3] for l in loops if l[0] <= m.start() < l[1]), "")
+        rsrc = resolve(src)
+        if re.fullmatch(r"(?i)CURRENT_(TIMESTAMP|DATE|TIME|GMTTIMESTAMP|GMTDATE|GMTTIME)|UUIDASCHAR|UUIDASBLOB", src):
+            kind = "function"
+        elif re.fullmatch(r"[\w.\[\]{}*'\"]+", src) and not re.fullmatch(r"'.*'|-?\d+(\.\d+)?|TRUE|FALSE|NULL", src, re.I):
+            kind = "copy-all" if re.fullmatch(r"(?i)OutputRoot", tgt) else "copy"
+        elif re.fullmatch(r"'.*'|-?\d+(\.\d+)?|TRUE|FALSE", src, re.I):
+            kind = "constant"
+        elif re.search(r"\w+\s*\(", src):
+            kind = "function"
+        else:
+            kind = "expression"
+        mod.set_mappings.append({
+            "target": norm_path(resolve(tgt)), "source": norm_path(rsrc) if kind in ("copy", "copy-all") else src[:200],
+            "kind": kind, "loop": norm_path(resolve(loop)) if loop else "",
+            "raw_target": tgt[:120],
+        })
+    mod.conditions = [" ".join(c.split())[:160] for c in re.findall(r"\b(?:IF|ELSEIF|WHEN)\s+(.+?)\s+THEN\b", body, re.I | re.S)]
+    mod.db_operations = [{"op": op.split()[0].upper() if op.upper() != "FROM" else "SELECT", "table": t} for op, t in DB_RX.findall(body)]
+    mod.db_operations += [{"op": "PASSTHRU", "table": (re.search(r"(?i)\b(?:FROM|INTO|UPDATE)\s+([\w.]+)", q) or re.match(".*", "")).group(0)[:60]}
+                          for q in re.findall(r"PASSTHRU\s*\(\s*'([^']{0,300})", body, re.I)]
+    mod.propagates = [f"{k.upper()} {v}" for k, v in re.findall(r"PROPAGATE\s+TO\s+(TERMINAL|LABEL)\s+'([^']+)'", body, re.I)]
+    mod.throws = [" ".join(t.split())[:160] for t in re.findall(r"THROW\s+USER\s+EXCEPTION([^;]*);", body, re.I | re.S)]
+    mod.external_properties = re.findall(r"DECLARE\s+(\w+)\s+EXTERNAL\b", body, re.I)
+    mod.procedures = re.findall(r"CREATE\s+(?:FUNCTION|PROCEDURE)\s+(\w+)", body, re.I)
+    mod.java_procedures = re.findall(r"CREATE\s+(?:FUNCTION|PROCEDURE)\s+(\w+)[^;]*?LANGUAGE\s+JAVA", body, re.I | re.S)
+    mod.uses_environment = bool(re.search(r"\bEnvironment\.", body))
 
 
 def _score_module(mod: EsqlModule) -> None:

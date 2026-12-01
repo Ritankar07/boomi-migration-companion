@@ -1,12 +1,15 @@
 ---
+name: marketplace
 description: "Search Boomi Marketplace before hand-migrating a connector/integration pattern"
+agent: agent
+argument-hint: "<search term>"
 ---
 
 # /marketplace <search term>
 
 ## Goal
 Check whether Boomi Marketplace already has a connector or accelerator that covers what a
-source construct (an IIB node/ESQL block, a webMethods adapter service, a Celigo
+source construct (an IIB node/ESQL block, a webMethods adapter service, a TIBCO JDBC/JMS/SOAP activity, a Celigo
 connection/export/import) is doing, before generating custom logic for it.
 
 ## Steps

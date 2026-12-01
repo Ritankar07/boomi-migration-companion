@@ -40,6 +40,17 @@ import component_registry as registry
 TOKEN_PATTERN = re.compile(r"\{\{component:([^}]+)\}\}")
 
 
+def external_component_id(flow_name: str, dep_name: str) -> str | None:
+    """componentId of a dependency that lives in another Step-0 folder of the same project
+    (e.g. a Common_ subprocess in <ProjectShort>_Shared/). Only PUSHED components count."""
+    import output_layout
+    for folder in output_layout.project_meta(flow_name).get("dependency_folders", []):
+        entry = registry.load_registry(folder).get(dep_name, {})
+        if entry.get("status") == "pushed" and entry.get("component_id"):
+            return entry["component_id"]
+    return None
+
+
 @dataclass
 class ResolveResult:
     pushed: list[str] = field(default_factory=list)
@@ -65,13 +76,13 @@ def _topological_order(flow_name: str, component_names: list[str]) -> tuple[list
         if name in visiting:
             blocked.extend(p for p in path if p not in blocked)
             return False
-        missing = [d for d in deps.get(name, []) if d not in known]
+        missing = [d for d in deps.get(name, []) if d not in known and not external_component_id(flow_name, d)]
         if missing:
             blocked.append(name)
             return False
         visiting.add(name)
         for dep in deps.get(name, []):
-            if dep not in ordered:
+            if dep in known and dep not in ordered:
                 if not visit(dep, path + [name]):
                     visiting.discard(name)
                     return False
@@ -104,7 +115,7 @@ def _substitute_tokens(flow_name: str, component_name: str) -> list[str]:
 
     def replace(match: re.Match) -> str:
         dep_name = match.group(1)
-        dep_id = registry.get_component_id(flow_name, dep_name)
+        dep_id = registry.get_component_id(flow_name, dep_name) or external_component_id(flow_name, dep_name)
         if dep_id:
             substituted.append(dep_name)
             return dep_id
@@ -157,6 +168,18 @@ def resolve_and_push(flow_name: str, folder_id: str, component_names: list[str] 
                 {"flow_name": flow_name, "component": name, "unresolved_tokens": remaining_tokens},
             )
             continue
+
+        # Production quality gate: a process that fails process_quality is never pushed.
+        if entry.get("component_type") == "process" and entry.get("local_file"):
+            import process_quality
+            q_errors, _ = process_quality.check_file(flow_name, entry["local_file"], process_quality.role_for(name, entry),
+                                                      bool(entry.get("is_listener")))
+            if q_errors:
+                result.failed.append(name)
+                common.log_activity("dependency_resolver_quality_gate",
+                                    {"flow_name": flow_name, "component": name, "errors": q_errors[:20]})
+                print(f"[QUALITY GATE] {name} not pushed:\n  - " + "\n  - ".join(q_errors))
+                continue
 
         push_result = boomi_push.push_for_flow(flow_name, folder_id, [name])[0]
         if push_result.get("success") and push_result.get("component_id"):

@@ -36,7 +36,7 @@ import boomi_common as common
 
 
 def registry_path(flow_name: str) -> Path:
-    return common.flow_output_dir(flow_name, ensure=True) / "component-registry.json"
+    return common.plan_dir(flow_name) / "component-registry.json"
 
 
 def load_registry(flow_name: str) -> dict:
@@ -68,6 +68,7 @@ def register_generated(
     local_file: str,
     component_type: str = "process",
     depends_on: list[str] | None = None,
+    metadata: dict | None = None,
 ) -> None:
     """Called by /migrate right after a component XML file is written locally. Marks it
     'new' unless it already has a componentId and the file content hasn't changed since the
@@ -80,7 +81,10 @@ def register_generated(
     depends_on lists the *names* of other registered components this one references by
     componentId (e.g. a process depending on a map and a connection) — used by
     dependency_resolver.py to push components in a safe order and substitute real
-    componentIds before a dependent component is itself pushed."""
+    componentIds before a dependent component is itself pushed.
+
+    metadata is merged into the entry and drives process validation, e.g.
+    {"role": "main"|"common"|"listener", "is_listener": True, "integration": "MAIN_X"}."""
     registry = load_registry(flow_name)
     full_path = common.flow_output_dir(flow_name, ensure=False) / local_file
     new_hash = _file_hash(full_path)
@@ -90,6 +94,7 @@ def register_generated(
         # Unchanged since last push — still refresh type/deps in case they were corrected.
         entry["component_type"] = component_type
         entry["depends_on"] = depends_on or entry.get("depends_on", [])
+        entry.update(metadata or {})
         registry[component_name] = entry
         save_registry(flow_name, registry)
         return
@@ -102,6 +107,7 @@ def register_generated(
         "depends_on": depends_on or [],
         "status": status,
         "content_hash": new_hash,
+        **(metadata or {}),
     }
     save_registry(flow_name, registry)
 

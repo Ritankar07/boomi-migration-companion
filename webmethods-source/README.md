@@ -50,3 +50,8 @@ graph: each integration entry point (a flow no other flow calls, or a manifest s
 service) becomes **one** Boomi process, with its single-use callee flows folded in; flows
 shared by two or more integrations become common subprocesses. Check the proposed grouping in
 `/migration-plan`; override entry points with `python scripts/webmethods_parser.py <pkg> --entry <service>`.
+
+An entry service that no trigger or web-service descriptor starts, and that isn't a startup
+service, has an unknown trigger (BLOCKER) until you say how it is started. An `INVOKE` of a
+service in another package is also a BLOCKER until that package is added here, or you tell
+`/migration-plan` how the call is replaced (for example, by an existing Boomi process).

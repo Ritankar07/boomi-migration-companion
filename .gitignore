@@ -10,3 +10,8 @@ venv/
 # NOT gitignored — per "Prefer Git-friendly implementation" and "Prefer traceability" in
 # .github/copilot-instructions.md, generated components and their registries are meant to
 # be committed alongside the source snapshot so history/diffs are meaningful audit trail.
+
+# migration-output/ holds only .gitkeep until /migrate Step 0 creates interface folders.
+# .migration-staging/ (analysis + plan before Step 0) is committed too — except the
+# per-developer session pointer:
+.migration-staging/_inventory/session.json

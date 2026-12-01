@@ -12,6 +12,38 @@ A webMethods Integration Server package (see `webmethods-source/README.md`) is a
 `code/source` (Java services), IS document types/WSDL/XSD/DTD, adapter/messaging/security
 config. Parsed by `scripts/webmethods_parser.py`.
 
+### What the parser gives you (use all of it in the plan)
+
+| Output (IR) | Content |
+|---|---|
+| `consolidation.node_inventory` | Every node classified from `node.ndf`: flow, java, adapter, connection, document, trigger, wsd, spec, folder, unknown |
+| `consolidation.service_outlines` | Each FLOW service as an indented step tree: SEQUENCE exit-on, BRANCH switch and labels, LOOP arrays, REPEAT count / back-off, EXIT signal and message, transformers, disabled steps, comments (`--outline` prints it) |
+| `steps[].config` | Per step: depth, parent, branch label, `map` (copies / sets / drops / transformers), INVOKE `input_map` / `output_map`, `builtin` native-Boomi hint, `leaf_kind` (adapter / java) |
+| `mappings` | Real field mappings: MAPCOPY from → to (with condition), MAPSET constants, transformer inputs → outputs with the transformer service as the function |
+| `contracts`, `consolidation.document_types` / `signatures` | Document-type field trees and service input / output signatures, which feed the profiles |
+| `consolidation.integrations[]` | Entry service, trigger (`listener` from a trigger / web-service descriptor, `startup`, or unknown = BLOCKER), inlined flows, `calls_shared`, `uses_leaf_services` |
+| `consolidation.leaf_services` | Adapter / Java services and which integrations use them. A connector operation or script is reused across integrations, never a `Common_` subprocess |
+
+Names are readable: the last name segment in PascalCase (`com.acme.orders:createOrder` →
+`MAIN_CreateOrder`), widened with a parent segment only when two would collide.
+
+### WmPublic built-ins → native Boomi
+
+| Built-in | Boomi |
+|---|---|
+| `pub.string:*`, `pub.math:*`, `pub.date:*`, `pub.list:*`, `pub.document:*` | Map functions / Set Properties |
+| `pub.json:*`, `pub.xml:*`, `pub.flatFile:*` | Profiles + Map (parse / serialise is implicit) |
+| `pub.client:http` | HTTP Client connector operation |
+| `pub.client:soap*` | Web Services SOAP Client |
+| `pub.client:ftp/sftp/smtp` | FTP / SFTP / Mail connector |
+| `pub.flow:debugLog` | Notify (metadata only) |
+| `pub.flow:getLastError` | Try/Catch message (`meta.base.catcherrorsmessage`) |
+| `pub.flow:throwExceptionForRetry` | Exception shape / connector-level retry |
+| `pub.flow:savePipeline` / `restorePipeline` / `clearPipeline` | Not needed: drop with reason |
+| `pub.cache:*` / `pub.storage:*` | Document Cache / persisted process property |
+| `pub.jms:*`, `pub.publish:*` | JMS / Event Streams connector |
+| `pub.security:*`, `pub.scheduler:*`, `pub.remote:*` | Platform feature: redesign |
+
 ### webMethods construct → Boomi target
 
 | webMethods Construct | Boomi Target Pattern | Migration Notes |
@@ -22,7 +54,7 @@ config. Parsed by `scripts/webmethods_parser.py`.
 | `INVOKE` | Process Call or connector operation | Resolve service dependency and transaction context |
 | `BRANCH` | Decision or Route | Preserve switch, evaluate-label and default behavior |
 | `LOOP` / `REPEAT` | Document flow, Map looping, Flow Control or process loop | Confirm collection scope and termination conditions |
-| `SEQUENCE` with `EXIT` behavior | Try/Catch and controlled process paths | Rebuild failure and completion semantics explicitly |
+| `SEQUENCE` with `EXIT` behavior | Try/Catch and controlled process paths | The try/catch idiom (outer SEQUENCE exit-on DONE → inner "try" SEQUENCE exit-on FAILURE + "catch" SEQUENCE with `getLastError`) maps to Try/Catch. `EXIT $flow FAILURE` maps to an Exception with the source message |
 | Java service | Native shapes, map functions, script or custom connector | Port core algorithm, not webMethods pipeline APIs |
 | IS document type | XML/JSON/flat-file Profile | Preserve references, cardinality and constraints |
 | Adapter service | Boomi Connector Operation | Review SQL, transactions, batching and stored procedures |
@@ -46,7 +78,7 @@ gets one process per integration, designed from Boomi's perspective:
   Process Call, declared as shared dependencies (`{{component:Common_<name>}}`).
 - Build order: common subprocesses first, then integration processes.
 - Recursive flows, cycles with no entry point and `INVOKE`s of services outside the package
-  get **placeholder** subprocesses/values and an open-question note.
+  are BLOCKERS in the gap report (WmPublic built-ins are REVIEW: translated to native Boomi functions).
 - Traceability: every source flow maps to its Boomi process/subprocess
   (`service_to_component`).
 
@@ -80,7 +112,7 @@ dimensions in `scripts/common_ir.COMPLEXITY_DIMENSIONS`, per the mapping documen
 - After the redesign, **verify nothing in the source was missed**: `/migration-plan` fills
   `MigrationPlan/coverage.json` (every source step, mapping, connection, data contract —
   and every flow service for webMethods — mapped to a Boomi component/shape, or marked
-  merged / native / placeholder / dropped **with a reason**). Run
+  merged / native / dropped **with a reason** (`placeholder` only for connection items, `blocked` for items of a BLOCKED integration)). Run
   `python scripts/coverage_verifier.py check --flow-name <name>`; it must PASS before
   `APPROVE PLAN` is requested, and is re-checked (`--stage built`) by `/migrate` and the
   validation report.
@@ -93,10 +125,17 @@ external calls made inside the map per field (map functions / connector lookups)
 a chain of separate steps. Verify feasibility during `/migration-plan`; fall back to
 separate maps only when a call changes the document structure, and record why.
 
-## Error handling on every process
+## Error handling and auditing on every process
 
-Every process — `MAIN_*`, `Common_*` and dummy/placeholder processes — includes the basic
-error handling pattern (Try/Catch + exception handling). No exceptions.
+Every process gets the production pattern in `.github/boomi-production-standards.md`:
+- a process-wide Try/Catch;
+- `MAIN_` audits START / END / ERROR (metadata only) and calls the ERROR HANDLER on the catch
+  path, using the common handlers from `handlers.json` (Process Route) or `[PLACEHOLDER]`
+  Notify slots when the project has none;
+- `Common_` re-throws to its caller;
+- `LISTENER_` returns a mapped error response.
+
+`process_quality.py` enforces this before push.
 
 ## Redesign vs. as-is (webMethods)
 
@@ -107,10 +146,9 @@ why) in the blueprint for architect review. Business behavior is preserved; webM
 structure is not sacred.
 
 
-## Missing components and values → placeholders
+## Missing values → placeholders; missing logic → BLOCKER (no skeletons)
 
-Anything the webMethods source does not provide or that cannot be resolved (external/unknown
-services, missing connections, endpoints, credentials, mappings targets, queue names,
-etc.) must be created as a **placeholder** — a component stub or a `<PLACEHOLDER_*>`
-value — recorded through `scripts/placeholder_registry.py`. Never block, never guess, never
-fabricate. Placeholders appear in the validation report automatically.
+- **Placeholder** (built, tracked via `scripts/placeholder_registry.py`): adapter connection details, endpoints, credentials, global variable values.
+- **BLOCKER** (integration not built, gap reported for the architect): INVOKEs of services outside the package (non-WmPublic), a Java service without source, unreachable or unbounded-recursive flows, missing document types.
+  `build_readiness.py` classifies them. `/migration-plan` asks for the missing information.
+  Nothing is ever generated as a skeleton, dummy process or stub. Never guess, never fabricate.

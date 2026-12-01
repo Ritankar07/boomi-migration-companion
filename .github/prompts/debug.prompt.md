@@ -1,5 +1,8 @@
 ---
+name: debug
 description: "Fetch execution logs and diagnose a failed run"
+agent: agent
+argument-hint: "<flow-name> [--execution-id <id>]"
 ---
 
 # /debug <flow-name> [--execution-id <id>]
@@ -14,9 +17,9 @@ decision — source-agnostic.
 1. Invoke `scripts/boomi_logs.py --component <id> [--execution-id <id>]` to fetch the
    execution record and document-level logs.
 2. Locate the failing shape and cross-reference it against
-   `migration-output/<flow-name>/MigrationPlan/blueprint.md` to identify which source
+   `migration-output/<folder>/MigrationPlan/blueprint-<MAIN_name>.md` to identify which source
    construct it originated from (IIB node/ESQL/JavaCompute; webMethods FLOW step/Java
-   service; Celigo export/import/mapping/JS hook).
+   service; TIBCO activity/process; Celigo export/import/mapping/JS hook).
 3. Apply the BOOMI_THINKING framework (`references/BOOMI_THINKING.md`):
    - **B**oundary — where exactly did it fail (shape, connector, profile)?
    - **O**riginal intent — what did the source construct do here?
@@ -27,7 +30,7 @@ decision — source-agnostic.
      place where a real value is now required.
 4. Propose a fix: mapping correction (re-invoke `/mapping`), shape logic fix, or a note that
    the original blueprint needs revisiting via `/migration-plan`.
-5. Log the diagnosis and fix to `migration-output/<flow-name>/MigrationPlan/debug-log.md`.
+5. Log the diagnosis and fix to `migration-output/<folder>/logs/debug-log.md`.
 
 ## Notes
 - Never re-push or re-deploy automatically from this command — hand back to `/migrate`,

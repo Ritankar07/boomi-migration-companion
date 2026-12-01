@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-SourcePlatform = Literal["iib", "webmethods", "celigo"]
+SourcePlatform = Literal["iib", "webmethods", "celigo", "tibco", "tdd", "microservice"]
 Tier = Literal["green", "amber", "red"]
 
 TIER_RANK = {"green": 0, "amber": 1, "red": 2}
